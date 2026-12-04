@@ -64,6 +64,13 @@ _EXPLICIT_WEB_SEARCH_CUE = re.compile(
     re.IGNORECASE,
 )
 
+_EXPLICIT_URL = re.compile(r"https?://[^\s<>'\"]+", re.IGNORECASE)
+_PAGE_READING_CUE = re.compile(
+    r"\b(?:leia|ler|abra|analise|resuma|compare|verifique|encontre fontes?|"
+    r"pesquise|busque|procure|consulte)\b",
+    re.IGNORECASE,
+)
+
 _SEARCH_INTENT_FORMAT = {
     "type": "object",
     "properties": {
@@ -92,6 +99,7 @@ def classify_web_search_intent(
     question: str,
     *,
     post: Callable[..., Any] = requests.post,
+    provider: str = "ollama",
 ) -> WebSearchIntent:
     prompt = question.strip()
     if not prompt:
@@ -99,6 +107,38 @@ def classify_web_search_intent(
     resolved_dates = resolve_relative_dates(prompt)
     current_time = current_datetime_context()
     date_hints = "; ".join(resolved_dates)
+    freshness_cue = has_web_freshness_cue(prompt)
+    explicit_web_search_cue = has_explicit_web_search_cue(prompt)
+    page_reading_cue = bool(_PAGE_READING_CUE.search(prompt) or _EXPLICIT_URL.search(prompt))
+    relative_date_cue = any(
+        not resolution.startswith("Data explícita ")
+        for resolution in resolved_dates
+    )
+
+    deterministic_required = (
+        freshness_cue
+        or explicit_web_search_cue
+        or relative_date_cue
+        or page_reading_cue
+    )
+    if provider == "gemini" or deterministic_required:
+        if not deterministic_required:
+            return WebSearchIntent(required=False)
+        if _EXPLICIT_URL.search(prompt):
+            query = _EXPLICIT_URL.search(prompt).group(0)
+        elif prompt and (freshness_cue or explicit_web_search_cue):
+            query = prompt
+        else:
+            query = prompt
+        normalized_prompt = re.sub(r"\s+", " ", query).strip()
+        if not normalized_prompt:
+            return WebSearchIntent(required=False)
+        return WebSearchIntent(
+            required=True,
+            query=normalized_prompt[:500],
+            resolved_dates=resolved_dates,
+            related_queries=(),
+        )
     try:
         response = post(
             CHAT_URL,
@@ -233,6 +273,18 @@ def search_web_intent(
     combined: list[dict[str, str]] = []
     seen_urls: set[str] = set()
     for query in (intent.query, *intent.related_queries):
+        explicit_urls = _EXPLICIT_URL.findall(query)
+        if explicit_urls:
+            for url in explicit_urls:
+                normalized = url.rstrip(".,);]")
+                if normalized not in seen_urls:
+                    seen_urls.add(normalized)
+                    combined.append({
+                        "title": normalized,
+                        "url": normalized,
+                        "description": "Página solicitada explicitamente pelo usuário.",
+                    })
+            continue
         for result in search_function(query):
             if result["url"] in seen_urls:
                 continue
@@ -291,12 +343,21 @@ def fetch_relevant_web_pages(
     question: str,
     sources: list[dict[str, str]],
 ) -> tuple[list[dict[str, str]], list[str]]:
-    if not _NEWS_QUERY_CUE.search(question):
+    explicit_urls = [
+        url.rstrip(".,);]")
+        for url in _EXPLICIT_URL.findall(question)
+    ]
+    if not explicit_urls and not _NEWS_QUERY_CUE.search(question):
         return [], []
     pages: list[dict[str, str]] = []
     errors: list[str] = []
     seen_hosts: set[str] = set()
-    for index, source in enumerate(sources, start=1):
+    targets = [
+        {"title": url, "url": url, "description": "URL explícita."}
+        for url in explicit_urls
+    ]
+    targets.extend(source for source in sources if source["url"] not in explicit_urls)
+    for index, source in enumerate(targets, start=1):
         hostname = (urlsplit(source["url"]).hostname or "").casefold()
         if not hostname or hostname in seen_hosts:
             continue

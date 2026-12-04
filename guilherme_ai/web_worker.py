@@ -57,6 +57,15 @@ TOOL_REGISTRY = create_registry()
 def _ensure_web_schema(connection: Any) -> None:
     connection.executescript(
         """
+        CREATE TABLE IF NOT EXISTS diagnostic_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_type TEXT NOT NULL,
+            provider TEXT,
+            duration_ms INTEGER,
+            success INTEGER NOT NULL DEFAULT 1,
+            details TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS conversations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL DEFAULT 'Nova conversa',
@@ -228,6 +237,9 @@ def _run_action(request: dict[str, Any]) -> Any:
 
         if action == "prepare_chat":
             question = request.get("question")
+            provider = request.get("provider", "ollama")
+            if provider not in {"ollama", "gemini"}:
+                raise ValueError("Provedor de conversa inválido.")
             if not isinstance(question, str) or not question.strip():
                 raise ValueError("A pergunta não pode estar vazia.")
             use_library = request.get("useLibrary", True)
@@ -239,7 +251,7 @@ def _run_action(request: dict[str, Any]) -> Any:
             conversation_id = _conversation_id(request)
             _conversation_exists(connection, conversation_id)
             prompt = question.strip()
-            search_intent = classify_web_search_intent(prompt)
+            search_intent = classify_web_search_intent(prompt, provider=provider)
             gmail_message_id = request.get("gmailMessageId")
             if gmail_message_id is not None:
                 gmail_intent = GmailIntent(
@@ -310,6 +322,82 @@ def _run_action(request: dict[str, Any]) -> Any:
                     "maxResults": gmail_intent.max_results,
                 },
             }
+
+        if action == "record_diagnostic":
+            event_type = request.get("eventType")
+            if not isinstance(event_type, str) or len(event_type) > 80:
+                raise ValueError("Evento de diagnóstico inválido.")
+            provider = request.get("provider")
+            if provider not in {None, "ollama", "gemini"}:
+                raise ValueError("Provedor de diagnóstico inválido.")
+            duration = request.get("durationMs")
+            if duration is not None and (
+                isinstance(duration, bool)
+                or not isinstance(duration, int)
+                or duration < 0
+                or duration > 86_400_000
+            ):
+                raise ValueError("Tempo de diagnóstico inválido.")
+            success = request.get("success", True)
+            if not isinstance(success, bool):
+                raise ValueError("Resultado de diagnóstico inválido.")
+            details = request.get("details")
+            if details is not None:
+                if not isinstance(details, dict):
+                    raise ValueError("Detalhes de diagnóstico inválidos.")
+                details = json.dumps(details, ensure_ascii=False)[:4000]
+            connection.execute(
+                """
+                INSERT INTO diagnostic_events
+                    (event_type, provider, duration_ms, success, details)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (event_type, provider, duration, 1 if success else 0, details),
+            )
+            connection.commit()
+            return {"recorded": True}
+
+        if action == "diagnostics":
+            limit = request.get("limit", 100)
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+                raise ValueError("Limite de diagnóstico inválido.")
+            total = connection.execute(
+                "SELECT COUNT(*) AS count FROM diagnostic_events"
+            ).fetchone()["count"]
+            providers = connection.execute(
+                """
+                SELECT provider, COUNT(*) AS count
+                FROM diagnostic_events
+                WHERE provider IS NOT NULL
+                GROUP BY provider
+                """
+            ).fetchall()
+            average = connection.execute(
+                """
+                SELECT AVG(duration_ms) AS average_ms
+                FROM diagnostic_events
+                WHERE success = 1 AND duration_ms IS NOT NULL
+                """
+            ).fetchone()["average_ms"]
+            recent = connection.execute(
+                """
+                SELECT event_type, provider, duration_ms, success, details, created_at
+                FROM diagnostic_events
+                ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return {
+                "requests": total,
+                "providers": {row["provider"]: row["count"] for row in providers},
+                "averageDurationMs": round(float(average or 0), 2),
+                "recent": _serialize_rows(recent),
+            }
+
+        if action == "clear_diagnostics":
+            cursor = connection.execute("DELETE FROM diagnostic_events")
+            connection.commit()
+            return {"cleared": cursor.rowcount}
 
         if action == "save_chat":
             conversation_id = _conversation_id(request)

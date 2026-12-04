@@ -11,6 +11,44 @@ export function requireInteger(value: unknown, name: string): number {
   return Number(value);
 }
 
+export function validateImageUpload(filename: unknown, contentBase64: unknown, mimeType?: unknown) {
+  if (
+    typeof filename !== "string"
+    || typeof contentBase64 !== "string"
+    || (mimeType !== undefined && typeof mimeType !== "string")
+  ) {
+    throw new HttpError("Envie uma imagem JPEG, PNG ou WebP.", 400);
+  }
+  const normalized = filename.replace(/\\/g, "/");
+  const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+  if (
+    normalized !== name
+    || name.length > 150
+    || !/^[\p{L}\p{N} ._-]+\.(jpg|jpeg|png|webp)$/iu.test(name)
+    || contentBase64.length > 14_000_000
+    || !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64)
+  ) {
+    throw new HttpError("Nome ou conteúdo da imagem inválido.", 400);
+  }
+  const content = Buffer.from(contentBase64, "base64");
+  if (content.length === 0 || content.length > 10 * 1024 * 1024) {
+    throw new HttpError("A imagem deve ter entre 1 byte e 10 MB.", 400);
+  }
+  const detectedMime = content[0] === 0xff && content[1] === 0xd8
+    ? "image/jpeg"
+    : content[0] === 0x89 && content.subarray(1, 4).toString("ascii") === "PNG"
+      ? "image/png"
+      : content.subarray(0, 4).toString("ascii") === "RIFF"
+        && content.subarray(8, 12).toString("ascii") === "WEBP"
+        ? "image/webp"
+        : null;
+  if (!detectedMime) throw new HttpError("O arquivo não contém uma imagem JPEG, PNG ou WebP válida.", 400);
+  if (typeof mimeType === "string" && mimeType !== detectedMime) {
+    throw new HttpError("O tipo informado não corresponde ao conteúdo da imagem.", 400);
+  }
+  return { name, content, mimeType: detectedMime };
+}
+
 export function validateDocumentUpload(filename: unknown, contentBase64: unknown) {
   if (typeof filename !== "string" || typeof contentBase64 !== "string") {
     throw new HttpError("Envie um arquivo TXT ou PDF.", 400);

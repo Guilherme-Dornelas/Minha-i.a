@@ -3,6 +3,7 @@ import type { GenerateContentParameters } from "@google/genai";
 export type ChatMessage = {
   role: string;
   content: string;
+  attachments?: Array<{ mimeType: string; data: string }>;
   [key: string]: unknown;
 };
 
@@ -53,13 +54,16 @@ function apiFailureMessage(error: unknown, phase: "request" | "stream"): string 
 
 function convertMessages(messages: ChatMessage[]): {
   systemInstruction: string;
-  contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
+  contents: Array<{
+    role: "user" | "model";
+    parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
+  }>;
 } {
   const systemInstructions: string[] = [];
   const internalToolResults: string[] = [];
   const contents: Array<{
     role: "user" | "model";
-    parts: Array<{ text: string }>;
+    parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
   }> = [];
 
   for (const message of messages) {
@@ -73,10 +77,24 @@ function convertMessages(messages: ChatMessage[]): {
     }
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (!message.content.trim()) continue;
-    contents.push({
-      role: message.role === "assistant" ? "model" : "user",
-      parts: [{ text: message.content }],
-    });
+    const parts: Array<
+      { text: string } | { inlineData: { mimeType: string; data: string } }
+    > = [];
+    if (message.content.trim()) parts.push({ text: message.content });
+    for (const attachment of message.attachments ?? []) {
+      parts.push({
+        inlineData: {
+          mimeType: attachment.mimeType,
+          data: attachment.data,
+        },
+      });
+    }
+    if (parts.length) {
+      contents.push({
+        role: message.role === "assistant" ? "model" : "user",
+        parts,
+      });
+    }
   }
 
   if (internalToolResults.length) {

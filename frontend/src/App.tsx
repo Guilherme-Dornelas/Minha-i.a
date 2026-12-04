@@ -220,11 +220,17 @@ function App() {
   const [gmailBusy, setGmailBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [imageAttachments, setImageAttachments] = useState<Array<{
+    filename: string;
+    mimeType: string;
+    contentBase64: string;
+  }>>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const spreadsheetInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
   const messageEnd = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
 
@@ -340,7 +346,7 @@ function App() {
   };
 
   const sendMessage = async (value: string, gmailMessageId?: string) => {
-    const trimmed = value.trim();
+    const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
     if (provider === "gemini" && gmailMessageId && !allowPrivateContext) {
       setError("Para usar conteúdo do Gmail com Gemini, autorize o envio de contexto privado.");
@@ -350,6 +356,7 @@ function App() {
     setError("");
     setNotice("");
     setQuestion("");
+    setImageAttachments([]);
     setBusy(true);
     if (provider === "gemini") setAllowPrivateContext(false);
     const userMessage: Message = { id: `user-${Date.now()}`, role: "user", content: trimmed };
@@ -370,6 +377,7 @@ function App() {
           useLibrary,
           provider,
           allowPrivateContext: sharePrivateContext,
+          attachments: imageAttachments,
           ...(gmailMessageId ? { gmailMessageId } : {}),
         }),
       });

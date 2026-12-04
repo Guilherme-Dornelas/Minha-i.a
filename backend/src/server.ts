@@ -9,6 +9,7 @@ import {
   HttpError,
   requireInteger,
   validateDocumentUpload,
+  validateImageUpload,
   validateSpreadsheetUpload,
 } from "./validation.js";
 import { GmailService, type GmailTokenStore } from "./gmail.js";
@@ -18,6 +19,7 @@ import {
   GeminiApiError,
   GeminiConfigurationError,
 } from "./gemini.js";
+import { McpClientManager } from "./mcpClient.js";
 
 type WorkerResponse<T> = { ok: true; result: T } | { ok: false; error: string; status: number };
 type WebSource = { title: string; url: string; description: string };
@@ -45,6 +47,7 @@ const pythonExecutable = process.env.GUILHERME_AI_PYTHON
   ?? (existsSync(pythonInVenv) ? pythonInVenv : "python");
 
 const app = express();
+const mcpClient = new McpClientManager();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "28mb" }));
 
@@ -188,13 +191,20 @@ function optionalHeader(value: unknown, name: string): string | undefined {
 async function createOllamaContentStream(
   messages: Array<{ role: string; content: string; [key: string]: unknown }>,
   signal: AbortSignal,
+  attachments: Array<{ mimeType: string; data: string }> = [],
+  visionModel?: string,
 ): Promise<AsyncIterable<string>> {
+  const modelMessages = attachments.length
+    ? messages.map((message, index) => index === messages.length - 1
+      ? { ...message, images: attachments.map((attachment) => attachment.data) }
+      : message)
+    : messages;
   const ollamaResponse = await fetch(`${OLLAMA_HOST}/api/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      model: CHAT_MODEL,
-      messages,
+      model: visionModel ?? CHAT_MODEL,
+      messages: modelMessages,
       stream: true,
       keep_alive: MODEL_KEEP_ALIVE,
       options: {
@@ -541,8 +551,10 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     gmailMessageId,
     provider: requestedProvider,
     allowPrivateContext,
+    attachments,
   } = requestRecord(request.body);
   const provider = resolveChatProvider(requestedProvider);
+  const chatStartedAt = performance.now();
   if (allowPrivateContext !== undefined && typeof allowPrivateContext !== "boolean") {
     throw new HttpError("A autorização de contexto privado é inválida.", 400);
   }
@@ -553,6 +565,33 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
   if (typeof conversationId !== "number" || !Number.isInteger(conversationId) || conversationId < 1) {
     throw new HttpError("Selecione uma conversa válida.", 400);
   }
+  const normalizedAttachments: Array<{ filename: string; mimeType: string; data: string }> = [];
+  if (attachments !== undefined) {
+    if (!Array.isArray(attachments) || attachments.length > 4) {
+      throw new HttpError("Envie até 4 imagens por mensagem.", 400);
+    }
+    for (const attachment of attachments) {
+      if (!attachment || typeof attachment !== "object") {
+        throw new HttpError("Anexo de imagem inválido.", 400);
+      }
+      const record = attachment as Record<string, unknown>;
+      const uploaded = validateImageUpload(record.filename, record.contentBase64, record.mimeType);
+      normalizedAttachments.push({
+        filename: uploaded.name,
+        mimeType: uploaded.mimeType,
+        data: uploaded.content.toString("base64"),
+      });
+    }
+  }
+  if (normalizedAttachments.length && provider === "ollama") {
+    const visionModel = process.env.GUILHERME_AI_VISION_MODEL?.trim();
+    if (!visionModel) {
+      throw new HttpError(
+        "O Ollama não está configurado para imagens. Selecione Gemini ou configure GUILHERME_AI_VISION_MODEL.",
+        400,
+      );
+    }
+  }
   if (
     gmailMessageId !== undefined
     && (typeof gmailMessageId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(gmailMessageId))
@@ -562,6 +601,12 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
   if (provider === "gemini" && !privateContextAuthorized && gmailMessageId !== undefined) {
     throw new HttpError(
       "Autorize o envio de contexto privado para usar uma mensagem Gmail com Gemini.",
+      403,
+    );
+  }
+  if (provider === "gemini" && normalizedAttachments.length && !allowPrivateContext) {
+    throw new HttpError(
+      "Autorize explicitamente o envio das imagens ao selecionar o Gemini.",
       403,
     );
   }
@@ -577,6 +622,7 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     action: "prepare_chat",
     question,
     conversationId,
+    provider,
     useLibrary: privateContextAuthorized && useLibrary !== false,
     includePrivateContext: privateContextAuthorized,
     ...(typeof gmailMessageId === "string" ? { gmailMessageId } : {}),
@@ -596,6 +642,16 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     : null;
   if (gmailResult) appendGmailToolResult(prepared.messages, gmailResult);
 
+  if (normalizedAttachments.length) {
+    const lastUser = [...prepared.messages].reverse().find((message) => message.role === "user");
+    if (lastUser) {
+      lastUser.attachments = normalizedAttachments.map((attachment) => ({
+        mimeType: attachment.mimeType,
+        data: attachment.data,
+      }));
+    }
+  }
+
   const controller = new AbortController();
   response.on("close", () => {
     if (!response.writableEnded) controller.abort();
@@ -604,7 +660,15 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
   try {
     const tokenStream = provider === "gemini"
       ? await createGeminiContentStream(prepared.messages, { signal: controller.signal })
-      : await createOllamaContentStream(prepared.messages, controller.signal);
+      : await createOllamaContentStream(
+        prepared.messages,
+        controller.signal,
+        normalizedAttachments.map((attachment) => ({
+          mimeType: attachment.mimeType,
+          data: attachment.data,
+        })),
+        process.env.GUILHERME_AI_VISION_MODEL?.trim() || undefined,
+      );
 
     response.status(200);
     response.setHeader("content-type", "text/event-stream; charset=utf-8");
@@ -633,6 +697,20 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
       answer,
       provider,
     });
+    await worker({
+      action: "record_diagnostic",
+      eventType: "chat_response",
+      provider,
+      durationMs: Math.round(performance.now() - chatStartedAt),
+      success: true,
+      details: {
+        tools: [
+          ...(prepared.sources.length ? ["library"] : []),
+          ...(prepared.webSources.length ? ["web_search"] : []),
+          ...(gmailResult ? ["gmail"] : []),
+        ],
+      },
+    }).catch(() => undefined);
     response.write(`event: done\ndata: ${JSON.stringify({
       conversationId: prepared.conversationId,
       answer,
@@ -644,6 +722,14 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     })}\n\n`);
     response.end();
   } catch (error) {
+    await worker({
+      action: "record_diagnostic",
+      eventType: "chat_error",
+      provider,
+      durationMs: Math.round(performance.now() - chatStartedAt),
+      success: false,
+      details: { type: error instanceof Error ? error.constructor.name : "unknown" },
+    }).catch(() => undefined);
     if (response.headersSent) {
       if (!controller.signal.aborted) {
         const message = error instanceof Error ? error.message : "Falha ao gerar a resposta.";
@@ -660,6 +746,14 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     }
     throw error;
   }
+}));
+
+app.get("/api/diagnostics", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "diagnostics", limit: 200 }));
+}));
+
+app.post("/api/diagnostics/clear", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "clear_diagnostics" }));
 }));
 
 app.get("/api/memories", asyncRoute(async (_request, response) => {
@@ -694,6 +788,29 @@ app.delete("/api/notes/:id", asyncRoute(async (request, response) => {
 
 app.get("/api/documents", asyncRoute(async (_request, response) => {
   response.json(await worker({ action: "documents" }));
+}));
+
+app.post("/api/images/upload", asyncRoute(async (request, response) => {
+  const { filename, contentBase64, mimeType } = request.body as {
+    filename?: unknown;
+    contentBase64?: unknown;
+    mimeType?: unknown;
+  };
+  const uploaded = validateImageUpload(filename, contentBase64, mimeType);
+  const directory = path.join(ROOT, "data", "images");
+  await mkdir(directory, { recursive: true });
+  const destination = path.join(directory, uploaded.name);
+  await writeFile(destination, uploaded.content, { flag: "wx" }).catch((error) => {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+      throw new HttpError("Já existe uma imagem com esse nome.", 409);
+    }
+    throw error;
+  });
+  response.status(201).json({
+    filename: uploaded.name,
+    mimeType: uploaded.mimeType,
+    uploaded: true,
+  });
 }));
 
 app.post("/api/documents/upload", asyncRoute(async (request, response) => {
@@ -811,6 +928,22 @@ app.post("/api/tools/execute", asyncRoute(async (request, response) => {
   }));
 }));
 
+app.get("/api/mcp/tools", asyncRoute(async (_request, response) => {
+  response.json(await mcpClient.listTools());
+}));
+
+app.post("/api/mcp/tools/execute", asyncRoute(async (request, response) => {
+  const name = typeof request.body.name === "string" ? request.body.name : "";
+  const args = requestRecord(request.body).args;
+  if (!name || !args || typeof args !== "object" || Array.isArray(args)) {
+    throw new HttpError("Informe o nome e os argumentos da ferramenta MCP.", 400);
+  }
+  response.json({
+    name,
+    result: await mcpClient.callTool(name, args as Record<string, unknown>),
+  });
+}));
+
 const builtFrontend = path.join(ROOT, "frontend", "dist");
 if (existsSync(builtFrontend)) {
   app.use(express.static(builtFrontend));
@@ -840,4 +973,15 @@ app.use((error: unknown, _request: Request, response: Response, next: NextFuncti
 
 app.listen(PORT, "127.0.0.1", () => {
   console.log(`Guilherme AI API local em http://127.0.0.1:${PORT}`);
+});
+
+async function shutdownMcp(): Promise<void> {
+  await mcpClient.close();
+}
+
+process.once("SIGINT", () => {
+  void shutdownMcp().finally(() => process.exit(0));
+});
+process.once("SIGTERM", () => {
+  void shutdownMcp().finally(() => process.exit(0));
 });
