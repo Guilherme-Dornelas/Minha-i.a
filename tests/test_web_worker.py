@@ -6,7 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from guilherme_ai.assistant import WebSearchIntent
-from guilherme_ai.database import connect_database, save_message
+from guilherme_ai.database import (
+    connect_database,
+    create_agent_session,
+    register_agent_step,
+    save_message,
+)
 from guilherme_ai import web_worker
 
 
@@ -24,6 +29,55 @@ class WebWorkerTests(unittest.TestCase):
     def _run(self, payload):
         with patch.object(web_worker, "connect_database", side_effect=self._connect):
             return web_worker._run_action(payload)
+
+    def test_agent_consultation_actions_return_empty_and_created_data(self):
+        self.assertEqual(self._run({"action": "agent_sessions"}), [])
+
+        connection = self._connect()
+        session = create_agent_session(
+            connection,
+            preset="chat",
+            provider="ollama",
+            model="guilherme-ai",
+            question="Pergunta",
+        )
+        register_agent_step(
+            connection,
+            int(session["id"]),
+            step_number=1,
+            action_type="final",
+            status="completed",
+            summary="Resposta final",
+        )
+        connection.close()
+
+        listed = self._run({"action": "agent_sessions"})
+        self.assertEqual(len(listed), 1)
+        queried = self._run({"action": "agent_session", "id": listed[0]["id"]})
+        self.assertEqual(queried["model"], "guilherme-ai")
+        steps = self._run({"action": "agent_steps", "id": listed[0]["id"]})
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0]["action_type"], "final")
+
+    def test_agent_consultation_actions_validate_ids_and_missing_sessions(self):
+        with self.assertRaisesRegex(ValueError, "Identificador"):
+            self._run({"action": "agent_session", "id": True})
+        with self.assertRaisesRegex(ValueError, "não encontrada"):
+            self._run({"action": "agent_session", "id": 999})
+
+    def test_agent_tools_action_reports_declared_capabilities(self):
+        tools = self._run({"action": "agent_tools"})
+        names = {tool["name"] for tool in tools}
+        self.assertIn("calculadora", names)
+        self.assertIn("web_search", names)
+        self.assertIn("web_fetch", names)
+
+        web_search = next(tool for tool in tools if tool["name"] == "web_search")
+        self.assertEqual(web_search["origin"], "internet")
+        self.assertEqual(web_search["permission"], "read")
+        self.assertFalse(web_search["requiresConfirmation"])
+        self.assertFalse(web_search["offline"])
+        self.assertEqual(web_search["inputSchema"]["type"], "object")
 
     def test_existing_history_is_migrated_once_into_default_conversation(self):
         connection = self._connect()

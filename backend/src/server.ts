@@ -536,6 +536,84 @@ app.get("/api/conversations/:id/messages", asyncRoute(async (request, response) 
   }));
 }));
 
+app.get("/api/agents", asyncRoute(async (request, response) => {
+  const rawLimit = request.query.limit;
+  let limit = 100;
+  if (rawLimit !== undefined) {
+    if (typeof rawLimit !== "string" || !/^[1-9]\d*$/.test(rawLimit)) {
+      throw new HttpError("Limite de sessões inválido.", 400);
+    }
+    limit = Number(rawLimit);
+    if (!Number.isInteger(limit) || limit > 500) {
+      throw new HttpError("Limite de sessões inválido.", 400);
+    }
+  }
+  response.json(await worker({ action: "agent_sessions", limit }));
+}));
+
+app.get("/api/agents/:id", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "agent_session",
+    id: requireInteger(request.params.id, "Sessão"),
+  }));
+}));
+
+app.get("/api/agents/:id/steps", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "agent_steps",
+    id: requireInteger(request.params.id, "Sessão"),
+  }));
+}));
+
+app.get("/api/models", asyncRoute(async (_request, response) => {
+  let models: string[] = [];
+  let ollamaConnected = false;
+  let ollamaError: string | null = null;
+  try {
+    const tags = await fetch(`${OLLAMA_HOST}/api/tags`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (tags.ok) {
+      const body = await tags.json() as { models?: Array<{ name?: string }> };
+      models = (body.models ?? []).flatMap((model) => model.name ? [model.name] : []);
+      ollamaConnected = true;
+    } else {
+      ollamaError = `Ollama respondeu com HTTP ${tags.status}.`;
+    }
+  } catch (error) {
+    ollamaError = error instanceof Error ? error.message : "Não foi possível consultar o Ollama.";
+  }
+  const agentModel = process.env.GUILHERME_AI_AGENT_MODEL ?? CHAT_MODEL;
+  response.json({
+    engine: "ollama",
+    defaultProvider: "ollama",
+    ollamaConnected,
+    ollamaError,
+    chatModel: CHAT_MODEL,
+    agentModel,
+    embedModel: EMBED_MODEL,
+    visionModel: process.env.GUILHERME_AI_VISION_MODEL || null,
+    installedModels: models,
+    chatModelAvailable: models.some((name) => name.split(":")[0] === CHAT_MODEL.split(":")[0]),
+    agentModelAvailable: models.some((name) => name.split(":")[0] === agentModel.split(":")[0]),
+    providers: [
+      {
+        name: "ollama",
+        engine: "ollama",
+        configured: ollamaConnected,
+        local: true,
+      },
+      {
+        name: "gemini",
+        engine: "gemini",
+        configured: typeof process.env.GEMINI_API_KEY === "string"
+          && process.env.GEMINI_API_KEY.trim().length > 0,
+        local: false,
+      },
+    ],
+  });
+}));
+
 app.delete("/api/conversations/:id", asyncRoute(async (request, response) => {
   response.json(await worker({
     action: "delete_conversation",
@@ -909,16 +987,30 @@ app.post("/api/projects/analyze", asyncRoute(async (request, response) => {
   }));
 }));
 
-app.get("/api/tools", (_request, response) => {
+app.get("/api/tools", asyncRoute(async (_request, response) => {
+  const localTools = await worker<Array<Record<string, unknown>>>({
+    action: "agent_tools",
+  });
   response.json([
-    { id: "calculator", name: "Calculadora segura", enabled: true },
-    { id: "datetime", name: "Data e hora locais", enabled: true },
-    { id: "spreadsheet", name: "Análise e criação de planilhas", enabled: true },
-    { id: "project", name: "Inventário de projetos", enabled: true },
-    { id: "web_search", name: "Pesquisa na internet", enabled: true, note: "SearXNG local" },
-    { id: "email", name: "Gmail", enabled: gmailService.configured, note: "Leitura e envio com confirmação explícita" },
+    ...localTools,
+    {
+      name: "gmail",
+      description: "Integração Gmail com leitura e confirmação específica de envio.",
+      category: "integration",
+      origin: "integration",
+      permission: "send",
+      requiresConfirmation: true,
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object" },
+      timeoutSeconds: 15,
+      maxOutputBytes: 100_000,
+      version: "1.0.0",
+      offline: false,
+      enabled: gmailService.configured,
+      aliases: [],
+    },
   ]);
-});
+}));
 
 app.post("/api/tools/execute", asyncRoute(async (request, response) => {
   response.json(await worker({

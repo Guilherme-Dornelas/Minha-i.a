@@ -20,9 +20,18 @@ from guilherme_ai.database import (
     clear_history,
     connect_database,
     delete_all_memories,
+    create_agent_session,
+    finalize_agent_session,
+    get_agent_session,
+    initialize_database,
+    list_agent_sessions,
+    list_agent_steps,
     list_memories,
     load_history,
+    register_agent_step,
     save_message,
+    sanitize_persisted_text,
+    update_agent_session_status,
 )
 from guilherme_ai.documents import (
     DocumentError,
@@ -85,6 +94,115 @@ class DatabaseTests(unittest.TestCase):
         add_memory(self.connection, "Uma")
         add_memory(self.connection, "Duas")
         self.assertEqual(delete_all_memories(self.connection), 2)
+
+    def test_agent_tables_migrate_and_initialize_more_than_once(self):
+        initialize_database(self.connection)
+        initialize_database(self.connection)
+        session_tables = {
+            row["name"] for row in self.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        self.assertIn("agent_sessions", session_tables)
+        self.assertIn("agent_steps", session_tables)
+
+    def test_partial_agent_tables_are_completed_additively(self):
+        self.connection.executescript(
+            """
+            DROP TABLE IF EXISTS agent_steps;
+            DROP TABLE IF EXISTS agent_sessions;
+            CREATE TABLE agent_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                status TEXT NOT NULL DEFAULT 'created'
+            );
+            CREATE TABLE agent_steps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL
+            );
+            """
+        )
+        initialize_database(self.connection)
+        initialize_database(self.connection)
+
+        session_columns = {
+            row["name"] for row in self.connection.execute(
+                "PRAGMA table_info(agent_sessions)"
+            )
+        }
+        step_columns = {
+            row["name"] for row in self.connection.execute(
+                "PRAGMA table_info(agent_steps)"
+            )
+        }
+        self.assertIn("conversation_id", session_columns)
+        self.assertIn("error_sanitized", session_columns)
+        self.assertIn("step_number", step_columns)
+        self.assertIn("summary_sanitized", step_columns)
+
+    def test_create_update_register_finalize_and_query_agent_session(self):
+        session = create_agent_session(
+            self.connection,
+            preset="deep-research",
+            provider="ollama",
+            model="gemma",
+            question="Pergunta longa token=abc123",
+        )
+        session_id = int(session["id"])
+        self.assertEqual(session["status"], "created")
+        self.assertEqual(session["question_summary"], "Pergunta longa [redacted]")
+
+        update_agent_session_status(
+            self.connection,
+            session_id,
+            "running",
+            step_count=1,
+        )
+        step = register_agent_step(
+            self.connection,
+            session_id,
+            step_number=1,
+            action_type="tool",
+            tool_name="web_search",
+            status="completed",
+            summary="Resultado secreto=do-not-store",
+            confirmation=True,
+            duration_ms=125,
+        )
+        self.assertEqual(step["summary_sanitized"], "Resultado [redacted]")
+        self.assertEqual(step["confirmation"], 1)
+
+        finalized = finalize_agent_session(
+            self.connection,
+            session_id,
+            "failed",
+            step_count=1,
+            error="Falha api_key=abc123",
+        )
+        self.assertEqual(finalized["status"], "failed")
+        self.assertEqual(finalized["finished_at"] is not None, True)
+        self.assertEqual(finalized["error_sanitized"], "Falha [redacted]")
+
+        queried = get_agent_session(self.connection, session_id)
+        self.assertEqual(queried["model"], "gemma")
+        self.assertEqual(len(list_agent_sessions(self.connection)), 1)
+        self.assertEqual(len(list_agent_steps(self.connection, session_id)), 1)
+
+    def test_agent_session_rejects_invalid_status_and_missing_session(self):
+        with self.assertRaisesRegex(ValueError, "Status"):
+            update_agent_session_status(self.connection, 999, "unknown")
+        with self.assertRaisesRegex(ValueError, "Sessão"):
+            register_agent_step(
+                self.connection,
+                999,
+                step_number=1,
+                action_type="tool",
+            )
+
+    def test_persisted_text_is_sanitized_and_limited(self):
+        text = "senha: ultra-secreta " + "x" * 3000
+        sanitized = sanitize_persisted_text(text, 100)
+        self.assertIn("[redacted]", sanitized)
+        self.assertLessEqual(len(sanitized), 100)
 
 
 class DocumentTests(unittest.TestCase):

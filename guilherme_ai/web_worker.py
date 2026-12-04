@@ -18,6 +18,9 @@ from .database import (
     connect_database,
     delete_memory,
     delete_note,
+    get_agent_session,
+    list_agent_sessions,
+    list_agent_steps,
     list_memories,
     list_notes,
     relevant_memories,
@@ -234,6 +237,50 @@ def _run_action(request: dict[str, Any]) -> Any:
             )
             connection.commit()
             return {"deleted": True}
+
+        if action == "agent_sessions":
+            limit = request.get("limit", 100)
+            if isinstance(limit, bool) or not isinstance(limit, int):
+                raise ValueError("Limite de sessões inválido.")
+            return list_agent_sessions(connection, limit)
+
+        if action == "agent_session":
+            session_id = request.get("id")
+            if isinstance(session_id, bool) or not isinstance(session_id, int):
+                raise ValueError("Identificador de sessão inválido.")
+            session = get_agent_session(connection, session_id)
+            if session is None:
+                raise ValueError("Sessão do agente não encontrada.")
+            return session
+
+        if action == "agent_steps":
+            session_id = request.get("id")
+            if isinstance(session_id, bool) or not isinstance(session_id, int):
+                raise ValueError("Identificador de sessão inválido.")
+            if get_agent_session(connection, session_id) is None:
+                raise ValueError("Sessão do agente não encontrada.")
+            return list_agent_steps(connection, session_id)
+
+        if action == "agent_tools":
+            return [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "category": tool.category,
+                    "origin": tool.origin,
+                    "permission": tool.permission,
+                    "requiresConfirmation": tool.requires_confirmation,
+                    "inputSchema": tool.input_schema,
+                    "outputSchema": tool.output_schema,
+                    "timeoutSeconds": tool.timeout_seconds,
+                    "maxOutputBytes": tool.max_output_bytes,
+                    "version": tool.version,
+                    "offline": tool.offline,
+                    "enabled": True,
+                    "aliases": list(tool.aliases),
+                }
+                for tool in TOOL_REGISTRY.available()
+            ]
 
         if action == "prepare_chat":
             question = request.get("question")
