@@ -251,7 +251,6 @@ def _run_action(request: dict[str, Any]) -> Any:
             conversation_id = _conversation_id(request)
             _conversation_exists(connection, conversation_id)
             prompt = question.strip()
-            search_intent = classify_web_search_intent(prompt, provider=provider)
             gmail_message_id = request.get("gmailMessageId")
             if gmail_message_id is not None:
                 gmail_intent = GmailIntent(
@@ -261,6 +260,7 @@ def _run_action(request: dict[str, Any]) -> Any:
                 )
             else:
                 gmail_intent = classify_gmail_intent(prompt)
+            search_intent = classify_web_search_intent(prompt, provider=provider)
             web_sources = search_web_intent(search_intent, search=web_search)
             web_pages, fetch_errors = fetch_relevant_web_pages(prompt, web_sources)
             sources = (

@@ -36,7 +36,6 @@ export class McpClientManager {
         ),
       ),
       stderr: "pipe",
-      windowsHide: true,
     });
     this.client = new Client({ name: "neno-backend", version: "1.0.0" });
     await this.client.connect(this.transport);
@@ -61,7 +60,10 @@ export class McpClientManager {
         setTimeout(() => reject(new Error("A ferramenta MCP excedeu o tempo limite.")), 15_000);
       }),
     ]);
-    const text = result.content
+    const content = (result as unknown as {
+      content?: Array<{ type?: unknown; text?: unknown }>;
+    }).content;
+    const text = (content ?? [])
       .filter((item): item is { type: "text"; text: string } =>
         item.type === "text" && typeof item.text === "string"
       )

@@ -1,5 +1,7 @@
 import math
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -35,6 +37,12 @@ from guilherme_ai.tools import (
     calculate,
     create_registry,
     extract_authorized_filename,
+)
+from guilherme_ai.agent import (
+    AgentAction,
+    AgentRunner,
+    ConfirmationRequest,
+    ToolPolicy,
 )
 
 
@@ -309,10 +317,154 @@ class ToolRegistryTests(unittest.TestCase):
             self.assertEqual(tools[name].origin, "internet")
             self.assertEqual(tools[name].permission, "read")
             self.assertFalse(tools[name].requires_confirmation)
+            self.assertEqual(tools[name].input_schema["type"], "object")
+            self.assertEqual(tools[name].output_schema["type"], "array" if name == "web_search" else "object")
+            self.assertGreater(tools[name].timeout_seconds, 0)
+            self.assertGreater(tools[name].max_output_bytes, 0)
+            self.assertTrue(tools[name].offline is False)
+
+    def test_registry_validates_payload_and_preserves_legacy_execution(self):
+        registry = create_registry()
+        self.assertEqual(
+            registry.execute_payload("calculadora", {"expression": "6 * 7"}),
+            42.0,
+        )
+        with self.assertRaisesRegex(ToolError, "obrigatórios"):
+            registry.validate_arguments("calculadora", {})
+        with self.assertRaisesRegex(ToolError, "não autorizados"):
+            registry.validate_arguments(
+                "calculadora",
+                {"expression": "1 + 1", "shell": "echo no"},
+            )
 
     def test_registry_rejects_unknown_tools(self):
         with self.assertRaisesRegex(ToolError, "Ferramenta desconhecida"):
             create_registry().execute("github", "")
+
+
+class AgentRunnerTests(unittest.TestCase):
+    class FakeProvider:
+        name = "fake"
+
+        def __init__(self, actions):
+            self.actions = iter(actions)
+
+        def decide(self, messages, tools):
+            return next(self.actions)
+
+    def test_confirmation_and_successful_tool_execution(self):
+        confirmations = []
+
+        def confirm(request: ConfirmationRequest):
+            confirmations.append(request)
+            return True
+
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="calculadora", arguments={"expression": "2 + 3"}),
+            AgentAction("final", answer="A resposta é 5."),
+        ])
+        result = AgentRunner(create_registry(), confirm).run(
+            "Calcule dois mais três",
+            provider,
+            ToolPolicy(
+                allowed_tools=("calculadora",),
+                allowed_permissions=("read",),
+                max_steps=4,
+                timeout_seconds=5,
+                require_confirmation=True,
+                allow_network=False,
+            ),
+        )
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.answer, "A resposta é 5.")
+        self.assertEqual(len(confirmations), 1)
+        self.assertEqual(confirmations[0].tool, "calculadora")
+        self.assertEqual(confirmations[0].arguments["expression"], "2 + 3")
+        self.assertEqual([step.action for step in result.steps], ["tool", "final"])
+
+    def test_confirmation_denial_stops_execution(self):
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="data_hora", arguments={}),
+        ])
+        result = AgentRunner(create_registry(), lambda _request: False).run(
+            "Que horas são?",
+            provider,
+            ToolPolicy(
+                allowed_tools=("data_hora",),
+                allowed_permissions=("read",),
+                require_confirmation=True,
+            ),
+        )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.steps[-1].action, "confirmation_denied")
+
+    def test_missing_confirmation_handler_requires_confirmation(self):
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="data_hora", arguments={}),
+        ])
+        result = AgentRunner(create_registry()).run(
+            "Que horas são?",
+            provider,
+            ToolPolicy(
+                allowed_tools=("data_hora",),
+                allowed_permissions=("read",),
+                require_confirmation=True,
+            ),
+        )
+        self.assertEqual(result.status, "confirmation_required")
+
+    def test_repeated_call_is_stopped(self):
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="calculadora", arguments={"expression": "1 + 1"}),
+        ] * 3)
+        result = AgentRunner(create_registry(), lambda _request: True).run(
+            "Repita",
+            provider,
+            ToolPolicy(
+                allowed_tools=("calculadora",),
+                max_steps=6,
+                require_confirmation=True,
+                timeout_seconds=5,
+            ),
+        )
+        self.assertEqual(result.status, "failed")
+        self.assertIn("Loop repetitivo", result.error)
+
+    def test_cancel_event_stops_before_decision(self):
+        cancel_event = threading.Event()
+        cancel_event.set()
+        provider = self.FakeProvider([
+            AgentAction("final", answer="não deveria executar"),
+        ])
+        result = AgentRunner(create_registry()).run(
+            "Cancele",
+            provider,
+            ToolPolicy(require_confirmation=False),
+            cancel_event,
+        )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.steps, ())
+
+    def test_provider_timeout_returns_partial_result(self):
+        class SlowProvider:
+            name = "slow"
+
+            def decide(self, messages, tools):
+                time.sleep(0.2)
+                return AgentAction("final", answer="demorado")
+
+        result = AgentRunner(create_registry()).run(
+            "Espere",
+            SlowProvider(),
+            ToolPolicy(
+                max_steps=2,
+                timeout_seconds=0.05,
+                require_confirmation=False,
+            ),
+        )
+        self.assertEqual(result.status, "timeout")
+        self.assertEqual(result.steps, ())
 
 
 class AssistantTests(unittest.TestCase):

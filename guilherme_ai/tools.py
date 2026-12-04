@@ -9,7 +9,7 @@ import re
 import socket
 import ssl
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
@@ -412,6 +412,13 @@ class Tool:
     permission: str = "read"
     requires_confirmation: bool = False
     aliases: tuple[str, ...] = ()
+    category: str = "utility"
+    input_schema: dict[str, object] = field(default_factory=dict)
+    output_schema: dict[str, object] = field(default_factory=dict)
+    timeout_seconds: float = 8.0
+    max_output_bytes: int = 1_000_000
+    version: str = "1.0.0"
+    offline: bool = True
 
 
 class ToolRegistry:
@@ -444,6 +451,74 @@ class ToolRegistry:
             raise ToolError(f"Ferramenta desconhecida: {name}") from error
         return tool.handler(argument)
 
+    def validate_arguments(self, name: str, arguments: object) -> dict[str, object]:
+        canonical_name = self._aliases.get(name, name)
+        try:
+            tool = self._tools[canonical_name]
+        except KeyError as error:
+            raise ToolError(f"Ferramenta desconhecida: {name}") from error
+        if not isinstance(arguments, dict):
+            raise ToolError("Os argumentos da ferramenta devem ser um objeto.")
+
+        schema = tool.input_schema
+        required = schema.get("required", ())
+        properties = schema.get("properties", {})
+        if not isinstance(required, (list, tuple)) or not isinstance(properties, dict):
+            raise ToolError(f"Schema inválido da ferramenta: {tool.name}")
+        missing = [key for key in required if key not in arguments]
+        if missing:
+            raise ToolError(
+                f"Argumentos obrigatórios ausentes em {tool.name}: {', '.join(missing)}"
+            )
+        if schema.get("additionalProperties") is False:
+            unknown = sorted(set(arguments) - set(properties))
+            if unknown:
+                raise ToolError(
+                    f"Argumentos não autorizados em {tool.name}: {', '.join(unknown)}"
+                )
+
+        for key, value in arguments.items():
+            definition = properties.get(key)
+            if not isinstance(definition, dict):
+                continue
+            expected = definition.get("type")
+            valid = (
+                (expected == "string" and isinstance(value, str))
+                or (expected == "integer" and type(value) is int)
+                or (expected == "number" and type(value) in {int, float})
+                or (expected == "boolean" and type(value) is bool)
+                or (expected == "object" and isinstance(value, dict))
+                or (expected == "array" and isinstance(value, list))
+            )
+            if not valid:
+                raise ToolError(
+                    f"O argumento '{key}' da ferramenta {tool.name} deve ser {expected}."
+                )
+            if isinstance(value, str):
+                max_length = definition.get("maxLength")
+                if isinstance(max_length, int) and len(value) > max_length:
+                    raise ToolError(
+                        f"O argumento '{key}' excede o tamanho permitido."
+                    )
+            if type(value) in {int, float}:
+                minimum = definition.get("minimum")
+                maximum = definition.get("maximum")
+                if isinstance(minimum, (int, float)) and value < minimum:
+                    raise ToolError(
+                        f"O argumento '{key}' está abaixo do mínimo permitido."
+                    )
+                if isinstance(maximum, (int, float)) and value > maximum:
+                    raise ToolError(
+                        f"O argumento '{key}' está acima do máximo permitido."
+                    )
+        return dict(arguments)
+
+    def execute_payload(self, name: str, arguments: object) -> object:
+        canonical_name = self._aliases.get(name, name)
+        validated = self.validate_arguments(canonical_name, arguments)
+        tool = self._tools[canonical_name]
+        return tool.handler(validated)
+
     def available(self) -> list[Tool]:
         return list(self._tools.values())
 
@@ -453,28 +528,106 @@ def create_registry() -> ToolRegistry:
     registry.register(Tool(
         "calculadora",
         "Avalia expressões aritméticas seguras.",
-        lambda value: calculate(value),
+        lambda value: calculate(value if isinstance(value, str) else str(value.get("expression", ""))),
         aliases=("calculator",),
+        category="calculation",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "expression": {"type": "string", "maxLength": 200},
+            },
+            "required": ["expression"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "number"},
+        timeout_seconds=2.0,
+        max_output_bytes=4_096,
+        offline=True,
     ))
     registry.register(Tool(
         "data_hora",
         "Consulta a data e o horário locais.",
-        lambda _: current_datetime(),
+        lambda value: current_datetime(),
         aliases=("datetime",),
+        category="time",
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+        output_schema={"type": "string"},
+        timeout_seconds=1.0,
+        max_output_bytes=4_096,
+        offline=True,
     ))
     registry.register(Tool(
         "web_search",
         "Pesquisa informações atuais usando o SearXNG local.",
-        lambda query: web_search(query),
+        lambda value: (
+            web_search(str(value.get("query", "")), value["maxResults"])
+            if isinstance(value, dict) and "maxResults" in value
+            else web_search(
+                value if isinstance(value, str) else str(value.get("query", ""))
+            )
+        ),
         origin="internet",
         permission="read",
+        category="web",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 500},
+                "maxResults": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": WEB_SEARCH_MAX_ALLOWED_RESULTS,
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        output_schema={
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                    "description": {"type": "string"},
+                },
+            },
+        },
+        timeout_seconds=float(WEB_SEARCH_TIMEOUT_SECONDS),
+        max_output_bytes=100_000,
+        offline=False,
     ))
     registry.register(Tool(
         "web_fetch",
         "Abre uma página HTTP(S) pública e extrai texto com proteção contra SSRF.",
-        lambda url: web_fetch(url),
+        lambda value: web_fetch(value if isinstance(value, str) else str(value.get("url", ""))),
         origin="internet",
         permission="read",
+        category="web",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "maxLength": 2048},
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+        output_schema={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "publishedAt": {"type": "string"},
+                "content": {"type": "string"},
+            },
+        },
+        timeout_seconds=float(WEB_FETCH_TIMEOUT_SECONDS),
+        max_output_bytes=WEB_FETCH_MAX_BYTES,
+        offline=False,
     ))
     return registry
 

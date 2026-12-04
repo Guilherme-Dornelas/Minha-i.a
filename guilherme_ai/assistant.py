@@ -133,6 +133,11 @@ def classify_web_search_intent(
         normalized_prompt = re.sub(r"\s+", " ", query).strip()
         if not normalized_prompt:
             return WebSearchIntent(required=False)
+        if date_hints:
+            suffix = f" Datas consideradas (America/Sao_Paulo): {date_hints}"[:500]
+            normalized_prompt = (
+                f"{normalized_prompt[:max(0, 500 - len(suffix))].rstrip()}{suffix}"
+            )
         return WebSearchIntent(
             required=True,
             query=normalized_prompt[:500],
