@@ -2,7 +2,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  StdioClientTransport,
+  type StdioServerParameters,
+} from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -26,7 +29,7 @@ export class McpClientManager {
     );
     const pythonExecutable = process.env.GUILHERME_AI_PYTHON
       ?? (existsSync(pythonInVenv) ? pythonInVenv : "python");
-    this.transport = new StdioClientTransport({
+    const transportParameters: StdioServerParameters & { windowsHide: boolean } = {
       command: pythonExecutable,
       args: ["-m", "guilherme_ai.mcp_server"],
       cwd: ROOT,
@@ -36,7 +39,9 @@ export class McpClientManager {
         ),
       ),
       stderr: "pipe",
-    });
+      windowsHide: process.platform === "win32",
+    };
+    this.transport = new StdioClientTransport(transportParameters);
     this.client = new Client({ name: "neno-backend", version: "1.0.0" });
     await this.client.connect(this.transport);
     return this.client;

@@ -13,6 +13,10 @@ class AgentError(RuntimeError):
     pass
 
 
+class AgentCancelled(AgentError):
+    pass
+
+
 class ModelProvider(Protocol):
     name: str
 
@@ -132,7 +136,9 @@ class AgentRunner:
                     "cancelled",
                     "Cancelado.",
                 )
-            if time.monotonic() - started >= policy.timeout_seconds:
+            elapsed = time.monotonic() - started
+            remaining = policy.timeout_seconds - elapsed
+            if remaining <= 0:
                 return AgentResult(
                     "Execução interrompida por atingir o tempo limite.",
                     tuple(steps),
@@ -141,13 +147,26 @@ class AgentRunner:
                 )
 
             try:
-                action = self._run_decision(provider, messages, tool_definitions, policy.timeout_seconds)
+                action = self._run_decision(
+                    provider,
+                    messages,
+                    tool_definitions,
+                    remaining,
+                    cancel_event,
+                )
             except FutureTimeoutError:
                 return AgentResult(
                     "Execução interrompida por atingir o tempo limite.",
                     tuple(steps),
                     "timeout",
                     "Tempo limite excedido.",
+                )
+            except AgentCancelled:
+                return AgentResult(
+                    "Execução cancelada pelo usuário.",
+                    tuple(steps),
+                    "cancelled",
+                    "Cancelado.",
                 )
             except Exception as error:
                 message = sanitize_agent_value(error)
@@ -213,6 +232,13 @@ class AgentRunner:
                     "failed",
                     "Acesso de rede bloqueado pela política.",
                 )
+            if tool.category == "filesystem" and not policy.allow_filesystem:
+                return AgentResult(
+                    "O acesso ao sistema de arquivos não está autorizado.",
+                    tuple(steps),
+                    "failed",
+                    "Acesso ao sistema de arquivos bloqueado pela política.",
+                )
 
             try:
                 arguments = self.registry.validate_arguments(tool.name, action.arguments)
@@ -242,9 +268,7 @@ class AgentRunner:
 
             confirmed: bool | None = None
             if tool.requires_confirmation or policy.require_confirmation:
-                if not policy.require_confirmation:
-                    confirmed = True
-                elif self.confirmation_handler is None:
+                if self.confirmation_handler is None:
                     steps.append(AgentStep(step_number, "confirmation_required", tool.name))
                     return AgentResult(
                         "Esta ação requer confirmação antes da execução.",
@@ -275,11 +299,20 @@ class AgentRunner:
                         )
 
             try:
+                elapsed = time.monotonic() - started
+                remaining = policy.timeout_seconds - elapsed
+                if remaining <= 0:
+                    return AgentResult(
+                        "Execução interrompida por atingir o tempo limite.",
+                        tuple(steps),
+                        "timeout",
+                        "Tempo limite excedido.",
+                    )
                 result = self._run_tool(
                     tool.name,
                     arguments,
                     cancel_event,
-                    min(tool.timeout_seconds, policy.timeout_seconds),
+                    min(tool.timeout_seconds, remaining),
                 )
             except FutureTimeoutError:
                 steps.append(AgentStep(step_number, "timeout", tool.name))
@@ -288,6 +321,13 @@ class AgentRunner:
                     tuple(steps),
                     "timeout",
                     f"Timeout da ferramenta: {tool.name}",
+                )
+            except AgentCancelled:
+                return AgentResult(
+                    "Execução cancelada pelo usuário.",
+                    tuple(steps),
+                    "cancelled",
+                    "Cancelado.",
                 )
             except Exception as error:
                 steps.append(AgentStep(step_number, "tool_error", tool.name))
@@ -320,11 +360,20 @@ class AgentRunner:
         messages: list[dict[str, str]],
         tools: list[dict[str, object]],
         timeout_seconds: float,
+        cancel_event: threading.Event,
     ) -> AgentAction:
         executor = ThreadPoolExecutor(max_workers=1)
         future = executor.submit(provider.decide, messages, tools)
         try:
-            return future.result(timeout=timeout_seconds)
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                if cancel_event.is_set():
+                    raise AgentCancelled("Cancelado.")
+                try:
+                    return future.result(timeout=0.05)
+                except FutureTimeoutError:
+                    if time.monotonic() >= deadline:
+                        raise
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
 
@@ -336,12 +385,21 @@ class AgentRunner:
         timeout_seconds: float,
     ) -> object:
         if cancel_event.is_set():
-            raise AgentError("Cancelado.")
+            raise AgentCancelled("Cancelado.")
         executor = ThreadPoolExecutor(max_workers=1)
         future = executor.submit(self.registry.execute_payload, name, arguments)
         try:
-            return future.result(timeout=timeout_seconds)
-        except BaseException:
-            raise
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                if cancel_event.is_set():
+                    raise AgentCancelled("Cancelado.")
+                try:
+                    result = future.result(timeout=0.05)
+                    if cancel_event.is_set():
+                        raise AgentCancelled("Cancelado.")
+                    return result
+                except FutureTimeoutError:
+                    if time.monotonic() >= deadline:
+                        raise
         finally:
             executor.shutdown(wait=False, cancel_futures=True)

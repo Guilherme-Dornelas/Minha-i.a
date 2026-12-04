@@ -34,6 +34,8 @@ from guilherme_ai.documents import (
 )
 from guilherme_ai.tools import (
     ToolError,
+    Tool,
+    ToolRegistry,
     calculate,
     create_registry,
     extract_authorized_filename,
@@ -465,6 +467,165 @@ class AgentRunnerTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "timeout")
         self.assertEqual(result.steps, ())
+
+    def test_tool_requires_confirmation_when_policy_confirmation_is_disabled(self):
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "operacao_sensivel",
+            "Operação marcada como sensível.",
+            lambda _arguments: "executado",
+            category="test",
+            requires_confirmation=True,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        ))
+        provider = self.FakeProvider([
+            AgentAction(
+                "tool",
+                tool="operacao_sensivel",
+                arguments={},
+            ),
+        ])
+
+        result = AgentRunner(registry).run(
+            "Execute",
+            provider,
+            ToolPolicy(
+                allowed_tools=("operacao_sensivel",),
+                require_confirmation=False,
+            ),
+        )
+
+        self.assertEqual(result.status, "confirmation_required")
+        self.assertEqual(result.steps[-1].action, "confirmation_required")
+
+    def test_filesystem_tool_is_blocked_without_filesystem_permission(self):
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "arquivo_local",
+            "Ferramenta de arquivos.",
+            lambda _arguments: "não deveria executar",
+            category="filesystem",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        ))
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="arquivo_local", arguments={}),
+        ])
+
+        result = AgentRunner(registry).run(
+            "Abra um arquivo",
+            provider,
+            ToolPolicy(
+                allowed_tools=("arquivo_local",),
+                require_confirmation=False,
+                allow_filesystem=False,
+            ),
+        )
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("sistema de arquivos", result.error)
+
+    def test_filesystem_tool_can_run_when_permission_is_enabled(self):
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "arquivo_local",
+            "Ferramenta de arquivos autorizada.",
+            lambda _arguments: "resultado autorizado",
+            category="filesystem",
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        ))
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="arquivo_local", arguments={}),
+            AgentAction("final", answer="Concluído."),
+        ])
+
+        result = AgentRunner(registry).run(
+            "Leia o arquivo",
+            provider,
+            ToolPolicy(
+                allowed_tools=("arquivo_local",),
+                require_confirmation=False,
+                allow_filesystem=True,
+            ),
+        )
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.steps[0].action, "tool")
+
+    def test_remaining_total_timeout_is_used_across_decision_and_tool(self):
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "demorada",
+            "Ferramenta deliberadamente lenta.",
+            lambda _arguments: time.sleep(0.08) or "resultado atrasado",
+            timeout_seconds=1.0,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        ))
+
+        class SlowProvider:
+            name = "slow"
+
+            def decide(self, messages, tools):
+                time.sleep(0.04)
+                return AgentAction("tool", tool="demorada", arguments={})
+
+        result = AgentRunner(registry).run(
+            "Execute",
+            SlowProvider(),
+            ToolPolicy(
+                allowed_tools=("demorada",),
+                max_steps=2,
+                timeout_seconds=0.07,
+                require_confirmation=False,
+            ),
+        )
+
+        self.assertEqual(result.status, "timeout")
+        self.assertEqual(result.steps[-1].action, "timeout")
+        self.assertEqual(result.steps[-1].tool, "demorada")
+
+    def test_cancelled_inflight_tool_does_not_return_or_persist_result(self):
+        registry = ToolRegistry()
+        started = threading.Event()
+
+        def slow_tool(_arguments):
+            started.set()
+            time.sleep(0.20)
+            return "resultado atrasado"
+
+        registry.register(Tool(
+            "demorada",
+            "Ferramenta cancelável cooperativamente.",
+            slow_tool,
+            timeout_seconds=1.0,
+            input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        ))
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="demorada", arguments={}),
+        ])
+        cancel_event = threading.Event()
+        result_holder = {}
+
+        def execute():
+            result_holder["result"] = AgentRunner(registry).run(
+                "Execute",
+                provider,
+                ToolPolicy(
+                    allowed_tools=("demorada",),
+                    timeout_seconds=2,
+                    require_confirmation=False,
+                ),
+                cancel_event,
+            )
+
+        thread = threading.Thread(target=execute)
+        thread.start()
+        self.assertTrue(started.wait(timeout=1))
+        cancel_event.set()
+        thread.join(timeout=1)
+
+        result = result_holder["result"]
+        self.assertEqual(result.status, "cancelled")
+        self.assertFalse(any(step.action == "tool" for step in result.steps))
 
 
 class AssistantTests(unittest.TestCase):
