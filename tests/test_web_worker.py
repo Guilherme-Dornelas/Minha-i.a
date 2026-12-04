@@ -65,6 +65,37 @@ class WebWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "não encontrada"):
             self._run({"action": "agent_session", "id": 999})
 
+    def test_agent_run_persists_a_mocked_final_result(self):
+        class FakeProvider:
+            name = "ollama"
+            model = "guilherme-ai"
+
+            def decide(self, messages, tools):
+                from guilherme_ai.agent import AgentAction
+                return AgentAction("final", answer="Resposta segura.")
+
+        with patch.object(web_worker, "OllamaAgentProvider", return_value=FakeProvider()):
+            result = self._run({
+                "action": "agent_run",
+                "question": "Responda de forma segura.",
+                "provider": "ollama",
+                "requireConfirmation": False,
+            })
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["answer"], "Resposta segura.")
+        self.assertIsInstance(result["sessionId"], int)
+        self.assertEqual(result["steps"][0]["action"], "final")
+
+    def test_agent_run_rejects_invalid_policy(self):
+        with self.assertRaisesRegex(ValueError, "etapas"):
+            self._run({
+                "action": "agent_run",
+                "question": "Teste",
+                "provider": "ollama",
+                "maxSteps": 0,
+            })
+
     def test_agent_tools_action_reports_declared_capabilities(self):
         tools = self._run({"action": "agent_tools"})
         names = {tool["name"] for tool in tools}

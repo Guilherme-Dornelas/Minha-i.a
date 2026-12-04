@@ -31,6 +31,7 @@ MAX_CONTEXT_MESSAGES = 6
 MAX_CONTEXT_MEMORIES = 5
 MAX_MEMORIES = 10
 MODEL_KEEP_ALIVE = os.environ.get("GUILHERME_AI_MODEL_KEEP_ALIVE", "2m")
+AGENT_MODEL = os.environ.get("GUILHERME_AI_AGENT_MODEL", MODEL)
 def _positive_environment_integer(name: str, default: int) -> int:
     try:
         value = int(os.environ.get(name, str(default)))
@@ -39,6 +40,23 @@ def _positive_environment_integer(name: str, default: int) -> int:
     if value < 1:
         raise ValueError(f"{name} deve ser um inteiro positivo.")
     return value
+
+
+AGENT_MAX_STEPS = _positive_environment_integer("AGENT_MAX_STEPS", 50)
+AGENT_MAX_DURATION_SECONDS = _positive_environment_integer("AGENT_MAX_DURATION_SECONDS", 900)
+AGENT_MAX_TOOL_CALLS = _positive_environment_integer("AGENT_MAX_TOOL_CALLS", 100)
+AGENT_MAX_PARALLEL_AGENTS = _positive_environment_integer("AGENT_MAX_PARALLEL_AGENTS", 4)
+AGENT_AUTONOMY_ENABLED = os.environ.get("AGENT_AUTONOMY_ENABLED", "false").casefold() == "true"
+MEMORY_MAX_ITEMS = _positive_environment_integer("MEMORY_MAX_ITEMS", 10000)
+MEMORY_RETENTION_DAYS = _positive_environment_integer("MEMORY_RETENTION_DAYS", 365)
+MEMORY_AUTO_SAVE = os.environ.get("MEMORY_AUTO_SAVE", "false").casefold() == "true"
+AGENT_GMAIL_AUTO_SEND = os.environ.get("AGENT_GMAIL_AUTO_SEND", "false").casefold() == "true"
+AGENT_GMAIL_DAILY_SEND_LIMIT = _positive_environment_integer("AGENT_GMAIL_DAILY_SEND_LIMIT", 10)
+AGENT_GMAIL_ALLOWED_RECIPIENTS = tuple(
+    value.strip().lower()
+    for value in os.environ.get("AGENT_GMAIL_ALLOWED_RECIPIENTS", "").split(",")
+    if value.strip()
+)
 
 
 MAX_MODEL_CONTEXT_TOKENS = _positive_environment_integer(

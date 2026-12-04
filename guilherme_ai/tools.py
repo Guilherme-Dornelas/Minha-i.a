@@ -18,6 +18,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from .config import (
+    PROJECT_ROOT,
     WEB_FETCH_MAX_BYTES,
     WEB_FETCH_MAX_CHARS,
     WEB_FETCH_MAX_REDIRECTS,
@@ -28,6 +29,14 @@ from .config import (
     WEB_SEARCH_TIMEOUT_SECONDS,
 )
 from .time_context import current_datetime_context
+from .filesystem_tools import (
+    FilesystemToolError,
+    MAX_FILE_BYTES,
+    filesystem_delete_trash,
+    filesystem_read,
+    filesystem_write_preview,
+)
+from .process_tools import ProcessToolError, process_run
 
 
 class ToolError(ValueError):
@@ -628,6 +637,94 @@ def create_registry() -> ToolRegistry:
         timeout_seconds=float(WEB_FETCH_TIMEOUT_SECONDS),
         max_output_bytes=WEB_FETCH_MAX_BYTES,
         offline=False,
+    ))
+    registry.register(Tool(
+        "filesystem_read",
+        "Lê um arquivo dentro do diretório autorizado do projeto.",
+        lambda value: filesystem_read(value, PROJECT_ROOT),
+        origin="local",
+        permission="read",
+        requires_confirmation=False,
+        category="filesystem_read",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "maxLength": 500},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        timeout_seconds=5.0,
+        max_output_bytes=MAX_FILE_BYTES,
+        offline=True,
+    ))
+    registry.register(Tool(
+        "filesystem_write",
+        "Previsualiza ou escreve um arquivo dentro do sandbox do projeto.",
+        lambda value: filesystem_write_preview(value, PROJECT_ROOT),
+        origin="local",
+        permission="write",
+        requires_confirmation=True,
+        category="filesystem_write",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "maxLength": 500},
+                "content": {"type": "string", "maxLength": 1_000_000},
+                "dryRun": {"type": "boolean"},
+            },
+            "required": ["path", "content"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        timeout_seconds=5.0,
+        max_output_bytes=1_000_000,
+        offline=True,
+    ))
+    registry.register(Tool(
+        "filesystem_delete",
+        "Move um arquivo para a lixeira lógica dentro do projeto.",
+        lambda value: filesystem_delete_trash(value, PROJECT_ROOT),
+        origin="local",
+        permission="delete",
+        requires_confirmation=True,
+        category="filesystem_delete",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "maxLength": 500},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        timeout_seconds=5.0,
+        max_output_bytes=100_000,
+        offline=True,
+    ))
+    registry.register(Tool(
+        "process_run",
+        "Executa somente um comando allowlistado, sem shell.",
+        lambda value: process_run(value, PROJECT_ROOT),
+        origin="local",
+        permission="execute",
+        requires_confirmation=True,
+        category="process_start",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "maxLength": 100},
+                "dryRun": {"type": "boolean"},
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 30},
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        timeout_seconds=30.0,
+        max_output_bytes=20_000,
+        offline=True,
     ))
     return registry
 

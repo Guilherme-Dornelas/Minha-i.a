@@ -100,6 +100,12 @@ Etapa 2 adicionará tabelas existentes no mesmo SQLite para registrar:
 - visão, voz e robótica: módulos independentes;
 - limites de memoria/CPU podem ser configurados por ambiente sem manter serviços ociosos.
 
+## Agentes locais
+
+O AgentRunner possui decisões estruturadas, limite de etapas, timeout global, cancelamento cooperativo e persistência sanitizada. O modo Agente usa Ollama por padrão e não substitui o fluxo Chat.
+
+As operações sensíveis usam confirmação. Filesystem é limitado ao diretório do projeto, processos são allowlistados sem shell e Gmail automático permanece desativado. Schedules e skills são persistidos, mas não iniciam loops ou código externo automaticamente.
+
 ## Evolucao futura
 
 - Gmail multi-contas;

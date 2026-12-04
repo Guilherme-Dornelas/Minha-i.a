@@ -94,6 +94,15 @@ O projeto nao possui banco separado para o frontend.
 - Não existe ainda painel de métricas persistidas.
 - Voz, OCR e análises pesadas são opcionais, mas precisam estar ligadas a limites configuráveis e descarregamento.
 
+## Persistência e controles do agente
+
+- `agent_sessions` e `agent_steps` registram execução e etapas.
+- `agent_tasks`, `agent_task_runs`, `agent_schedules`, `agent_agents` e `agent_messages` persistem tarefas, agendas e cooperação controlada.
+- `agent_permissions`, `agent_audit_events`, `installed_skills`, `skill_permissions` e `memory_items` armazenam políticas, auditoria, skills e memória longa.
+- `filesystem_operations`, `process_operations` e `gmail_operations` registram operações sensíveis.
+- Tarefas agendadas não são executadas por loop interno automático nesta etapa.
+- Skills são validadas por manifesto/checksum e permanecem desativadas até ativação explícita.
+
 ## Segurança atual
 
 - API vinculada ao loopback.

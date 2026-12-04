@@ -565,6 +565,346 @@ app.get("/api/agents/:id/steps", asyncRoute(async (request, response) => {
   }));
 }));
 
+app.post("/api/agents/run", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  const question = body.question;
+  if (typeof question !== "string" || !question.trim() || question.length > 4000) {
+    throw new HttpError("A pergunta do agente deve ter entre 1 e 4.000 caracteres.", 400);
+  }
+  const conversationId = body.conversationId;
+  if (
+    conversationId !== undefined
+    && (typeof conversationId !== "number"
+      || !Number.isInteger(conversationId)
+      || conversationId < 1)
+  ) {
+    throw new HttpError("Conversa inválida.", 400);
+  }
+  const provider = body.provider === undefined ? "ollama" : body.provider;
+  if (provider !== "ollama") {
+    throw new HttpError("O agente Ollama é o único provedor disponível nesta fase.", 400);
+  }
+  const allowNetwork = body.allowNetwork === true;
+  const requireConfirmation = body.requireConfirmation !== false;
+
+  response.status(200);
+  response.setHeader("content-type", "text/event-stream; charset=utf-8");
+  response.setHeader("cache-control", "no-cache, no-transform");
+  response.setHeader("connection", "keep-alive");
+  response.flushHeaders();
+  response.write(`event: started\ndata: ${JSON.stringify({ provider: "ollama" })}\n\n`);
+
+  try {
+    const result = await worker<{
+      sessionId: number;
+      answer: string;
+      status: string;
+      error: string;
+      steps: Array<{ step: number; action: string; tool: string; summary: string; confirmed: boolean | null }>;
+    }>({
+      action: "agent_run",
+      question,
+      conversationId,
+      provider,
+      model: typeof body.model === "string" ? body.model : undefined,
+      preset: typeof body.preset === "string" ? body.preset : "chat",
+      allowedTools: Array.isArray(body.allowedTools) ? body.allowedTools : undefined,
+      maxSteps: typeof body.maxSteps === "number" ? body.maxSteps : undefined,
+      timeoutSeconds: typeof body.timeoutSeconds === "number" ? body.timeoutSeconds : undefined,
+      allowNetwork,
+      requireConfirmation,
+    });
+    for (const step of result.steps) {
+      response.write(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
+    }
+    if (result.status === "waiting_confirmation") {
+      response.write(`event: confirmation_required\ndata: ${JSON.stringify({
+        sessionId: result.sessionId,
+        message: "Uma ação sensível requer confirmação.",
+      })}\n\n`);
+    }
+    response.write(`event: done\ndata: ${JSON.stringify(result)}\n\n`);
+  } catch (error) {
+    response.write(`event: error\ndata: ${JSON.stringify({
+      error: error instanceof Error ? error.message : "Falha ao executar o agente.",
+    })}\n\n`);
+  } finally {
+    response.end();
+  }
+}));
+
+app.post("/api/agents/:id/cancel", asyncRoute(async (request, response) => {
+  const id = requireInteger(request.params.id, "Sessão");
+  response.json(await worker({
+    action: "agent_status",
+    id,
+    status: "cancelled",
+  }));
+}));
+
+app.post("/api/agents/:id/confirm", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.confirmed !== "boolean") {
+    throw new HttpError("Informe uma confirmação explícita.", 400);
+  }
+  const id = requireInteger(request.params.id, "Sessão");
+  const session = await worker<{ status: string }>({
+    action: "agent_session",
+    id,
+  });
+  if (session.status !== "waiting_confirmation") {
+    throw new HttpError("A sessão não aguarda confirmação.", 409);
+  }
+  response.json(await worker({
+    action: "agent_status",
+    id,
+    status: body.confirmed ? "running" : "cancelled",
+  }));
+}));
+
+app.post("/api/agents/:id/pause", asyncRoute(async (request, response) => {
+  const id = requireInteger(request.params.id, "Sessão");
+  const session = await worker<{ status: string }>({
+    action: "agent_session",
+    id,
+  });
+  if (session.status !== "running") {
+    throw new HttpError("A sessão não está em execução.", 409);
+  }
+  response.json(await worker({
+    action: "agent_status",
+    id,
+    status: "paused",
+  }));
+}));
+
+app.post("/api/agents/:id/resume", asyncRoute(async (request, response) => {
+  const id = requireInteger(request.params.id, "Sessão");
+  const session = await worker<{ status: string }>({
+    action: "agent_session",
+    id,
+  });
+  if (session.status !== "paused") {
+    throw new HttpError("A sessão não está pausada.", 409);
+  }
+  response.json(await worker({
+    action: "agent_status",
+    id,
+    status: "running",
+  }));
+}));
+
+app.get("/api/agents/:id/audit", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "agent_audit",
+    id: requireInteger(request.params.id, "Sessão"),
+  }));
+}));
+
+app.get("/api/tasks", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "tasks_list" }));
+}));
+
+app.post("/api/tasks", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "task_create",
+    name: body.name,
+    prompt: body.prompt,
+    preset: body.preset,
+    maxRuns: body.maxRuns,
+    timeoutSeconds: body.timeoutSeconds,
+    policy: body.policy,
+  }));
+}));
+
+app.patch("/api/tasks/:id", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (body.status !== "active" && body.status !== "paused") {
+    throw new HttpError("Status da tarefa inválido.", 400);
+  }
+  response.json(await worker({
+    action: "task_status",
+    id: requireInteger(request.params.id, "Tarefa"),
+    status: body.status,
+  }));
+}));
+
+app.delete("/api/tasks/:id", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "task_delete",
+    id: requireInteger(request.params.id, "Tarefa"),
+  }));
+}));
+
+app.get("/api/schedules", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "schedules_list" }));
+}));
+
+app.post("/api/schedules", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "schedule_create",
+    taskId: body.taskId,
+    intervalSeconds: body.intervalSeconds,
+    cronExpression: body.cronExpression,
+    timezone: body.timezone,
+  }));
+}));
+
+app.patch("/api/schedules/:id", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (body.status !== "active" && body.status !== "paused") {
+    throw new HttpError("Status da agenda inválido.", 400);
+  }
+  response.json(await worker({
+    action: "schedule_status",
+    id: requireInteger(request.params.id, "Agenda"),
+    status: body.status,
+  }));
+}));
+
+app.post("/api/schedules/:id/run", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "schedule_run",
+    id: requireInteger(request.params.id, "Agenda"),
+  }));
+}));
+
+app.post("/api/schedules/:id/pause", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "schedule_status",
+    id: requireInteger(request.params.id, "Agenda"),
+    status: "paused",
+  }));
+}));
+
+app.post("/api/schedules/:id/resume", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "schedule_status",
+    id: requireInteger(request.params.id, "Agenda"),
+    status: "active",
+  }));
+}));
+
+app.delete("/api/schedules/:id", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "schedule_delete",
+    id: requireInteger(request.params.id, "Agenda"),
+  }));
+}));
+
+app.get("/api/skills", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "skills_list" }));
+}));
+
+app.post("/api/skills/install", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "skill_install",
+    manifest: body.manifest,
+    origin: body.origin,
+    checksum: body.checksum,
+  }));
+}));
+
+app.post("/api/skills/:id/enable", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "skill_status",
+    id: requireInteger(request.params.id, "Skill"),
+    status: "enabled",
+  }));
+}));
+
+app.post("/api/skills/:id/disable", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "skill_status",
+    id: requireInteger(request.params.id, "Skill"),
+    status: "disabled",
+  }));
+}));
+
+app.delete("/api/skills/:id", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "skill_delete",
+    id: requireInteger(request.params.id, "Skill"),
+  }));
+}));
+
+app.get("/api/memory", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "memory_list" }));
+}));
+
+app.post("/api/memory", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "memory_add",
+    content: body.content,
+    category: body.category,
+    source: body.source,
+    confidence: body.confidence,
+    expiresAt: body.expiresAt,
+  }));
+}));
+
+app.delete("/api/memory/:id", asyncRoute(async (request, response) => {
+  response.json(await worker({
+    action: "memory_delete",
+    id: requireInteger(request.params.id, "Memória"),
+  }));
+}));
+
+app.post("/api/memory/cleanup", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "memory_cleanup" }));
+}));
+
+app.get("/api/system/policies", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "system_policies" }));
+}));
+
+app.patch("/api/system/policies", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.json(await worker({
+    action: "system_policies_update",
+    policies: body,
+  }));
+}));
+
+app.get("/api/multiagents", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "multiagents_list" }));
+}));
+
+app.post("/api/multiagents", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "multiagent_create",
+    name: body.name,
+    role: body.role,
+    preset: body.preset,
+    config: body.config,
+  }));
+}));
+
+app.post("/api/multiagents/delegate", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.status(201).json(await worker({
+    action: "multiagent_delegate",
+    parentSessionId: body.parentSessionId,
+    targetSessionId: body.targetSessionId,
+    senderAgentId: body.senderAgentId,
+    receiverAgentId: body.receiverAgentId,
+    content: body.content,
+    depth: body.depth,
+  }));
+}));
+
+app.post("/api/system/emergency-stop", asyncRoute(async (_request, response) => {
+  response.json(await worker({
+    action: "system_policies_update",
+    policies: { emergencyStop: true },
+  }));
+}));
+
 app.get("/api/models", asyncRoute(async (_request, response) => {
   let models: string[] = [];
   let ollamaConnected = false;

@@ -54,6 +54,17 @@ Abra `http://127.0.0.1:8000`. Também é possível iniciar os servidores de dese
 - Tema escuro/claro, layout responsivo e indicador de conexão/modelos.
 - Banco SQLite compartilhado com o aplicativo Python.
 
+## Modo Agente e controles locais
+
+- O modo Agente pode ser selecionado no compositor sem substituir o Chat.
+- Execuções são limitadas por etapas, duração e chamadas de ferramentas.
+- Ollama pode ser escolhido por modelo com `GUILHERME_AI_AGENT_MODEL`.
+- Autonomia ampliada, envio automático de Gmail, memória automática e scheduler ficam desativados por padrão.
+- Ferramentas sensíveis exigem confirmação e operações de filesystem/processo usam sandbox e allowlist.
+- Sessões, etapas, auditoria, tarefas, agendas, skills, memória e políticas são persistidas no SQLite existente.
+- `/api/agents/run` inicia uma execução segura; `/api/agents/:id/cancel` registra o cancelamento.
+- MCP externo continua separado e desativado até allowlist e permissões explícitas.
+
 A interface e a API são vinculadas ao loopback (`127.0.0.1`) e não foram feitas para exposição em rede pública. Com Ollama, documentos e dados permanecem locais. Quando a pesquisa web é acionada, a consulta é enviada ao SearXNG configurado e aos mecanismos habilitados nessa instância; os trechos retornados são enviados ao provedor de conversa selecionado. A aplicação não executa código contido em documentos. O conteúdo da biblioteca, memórias, histórico e e-mails Gmail só são encaminhados ao Gemini depois de autorização explícita no compositor. Com Ollama, operações Gmail enviam o conteúdo necessário somente ao modelo local. Corpos de e-mail não são persistidos diretamente; a resposta gerada pode conter trechos e, como as demais respostas, fica no histórico da conversa.
 
 ## Execução leve

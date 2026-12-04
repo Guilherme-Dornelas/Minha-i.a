@@ -1,3 +1,4 @@
+import json
 import math
 import tempfile
 import threading
@@ -53,8 +54,15 @@ from guilherme_ai.agent import (
     AgentAction,
     AgentRunner,
     ConfirmationRequest,
+    OllamaAgentProvider,
     ToolPolicy,
 )
+from guilherme_ai.filesystem_tools import (
+    FilesystemToolError,
+    filesystem_read,
+    filesystem_write_preview,
+)
+from guilherme_ai.process_tools import ProcessToolError, process_run
 
 
 class DatabaseTests(unittest.TestCase):
@@ -105,6 +113,23 @@ class DatabaseTests(unittest.TestCase):
         }
         self.assertIn("agent_sessions", session_tables)
         self.assertIn("agent_steps", session_tables)
+        for table in (
+            "agent_tasks",
+            "agent_task_runs",
+            "agent_schedules",
+            "agent_agents",
+            "agent_messages",
+            "agent_permissions",
+            "agent_audit_events",
+            "installed_skills",
+            "skill_permissions",
+            "memory_items",
+            "memory_usage",
+            "filesystem_operations",
+            "process_operations",
+            "gmail_operations",
+        ):
+            self.assertIn(table, session_tables)
 
     def test_partial_agent_tables_are_completed_additively(self):
         self.connection.executescript(
@@ -419,6 +444,66 @@ class CalculatorTests(unittest.TestCase):
                     extract_authorized_filename(path)
 
 
+class ControlledProcessTests(unittest.TestCase):
+    def test_unknown_command_is_blocked(self):
+        with self.assertRaises(ProcessToolError):
+            process_run({"command": "calc", "dryRun": True}, Path("."))
+
+    def test_allowlisted_command_can_be_dry_run(self):
+        result = process_run(
+            {"command": "git-status", "dryRun": True},
+            Path("."),
+        )
+        self.assertTrue(result["dryRun"])
+        self.assertEqual(result["argv"][0], "git")
+
+    def test_allowlisted_command_runs_without_shell(self):
+        import subprocess
+        fake_run = Mock(return_value=subprocess.CompletedProcess(
+            args=["git", "status"],
+            returncode=0,
+            stdout="## main",
+            stderr="",
+        ))
+        result = process_run(
+            {"command": "git-status", "dryRun": False, "timeout": 5},
+            Path("."),
+            run=fake_run,
+        )
+        self.assertEqual(result["stdout"], "## main")
+        self.assertFalse(fake_run.call_args.kwargs["shell"])
+
+
+class ControlledFilesystemTests(unittest.TestCase):
+    def test_reads_inside_sandbox_and_blocks_traversal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "note.txt").write_text("seguro", encoding="utf-8")
+            result = filesystem_read({"path": "note.txt"}, root)
+            self.assertEqual(result["content"], "seguro")
+            with self.assertRaises(FilesystemToolError):
+                filesystem_read({"path": "../outside.txt"}, root)
+
+    def test_write_preview_does_not_modify_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "note.txt").write_text("antes", encoding="utf-8")
+            result = filesystem_write_preview(
+                {"path": "note.txt", "content": "depois", "dryRun": True},
+                root,
+            )
+            self.assertTrue(result["dryRun"])
+            self.assertIn("-antes", result["diff"])
+            self.assertIn("+depois", result["diff"])
+            self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "antes")
+
+    def test_sensitive_file_is_blocked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(FilesystemToolError):
+                filesystem_read({"path": ".env"}, root)
+
+
 class ToolRegistryTests(unittest.TestCase):
     def test_registry_has_canonical_names_aliases_and_permissions(self):
         registry = create_registry()
@@ -429,6 +514,10 @@ class ToolRegistryTests(unittest.TestCase):
             "data_hora",
             "web_search",
             "web_fetch",
+            "filesystem_read",
+            "filesystem_write",
+            "filesystem_delete",
+            "process_run",
         })
         self.assertEqual(registry.execute("calculator", "2 + 2"), 4.0)
         self.assertEqual(registry.execute("datetime", ""), tools["data_hora"].handler(""))
@@ -744,6 +833,86 @@ class AgentRunnerTests(unittest.TestCase):
         result = result_holder["result"]
         self.assertEqual(result.status, "cancelled")
         self.assertFalse(any(step.action == "tool" for step in result.steps))
+
+    def test_ollama_provider_returns_structured_final_action(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "message": {
+                "content": json.dumps({
+                    "type": "final",
+                    "answer": "Resposta local.",
+                }),
+            },
+        }
+        post = Mock(return_value=response)
+        provider = OllamaAgentProvider(model="guilherme-ai", post=post)
+
+        action = provider.decide(
+            [{"role": "user", "content": "Olá"}],
+            [],
+        )
+
+        self.assertEqual(action.kind, "final")
+        self.assertEqual(action.answer, "Resposta local.")
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "guilherme-ai")
+
+    def test_ollama_provider_returns_structured_tool_call_and_rejects_invalid_json(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "message": {
+                "content": json.dumps({
+                    "type": "tool_call",
+                    "tool": "calculadora",
+                    "arguments": {"expression": "2 + 2"},
+                }),
+            },
+        }
+        provider = OllamaAgentProvider(post=Mock(return_value=response))
+
+        action = provider.decide([], [])
+        self.assertEqual(action.kind, "tool")
+        self.assertEqual(action.tool, "calculadora")
+        self.assertEqual(action.arguments["expression"], "2 + 2")
+
+        invalid = Mock()
+        invalid.raise_for_status.return_value = None
+        invalid.json.return_value = {"message": {"content": "não é json"}}
+        invalid_provider = OllamaAgentProvider(post=Mock(return_value=invalid))
+        with self.assertRaisesRegex(Exception, "decisão inválida"):
+            invalid_provider.decide([], [])
+
+    def test_ollama_provider_reports_unavailable_service(self):
+        post = Mock(side_effect=requests.Timeout("offline"))
+        provider = OllamaAgentProvider(post=post)
+        with self.assertRaisesRegex(Exception, "Ollama não está disponível"):
+            provider.decide([], [])
+
+    def test_persisted_runner_creates_and_finalizes_session(self):
+        connection = connect_database(":memory:")
+        provider = self.FakeProvider([
+            AgentAction("final", answer="Concluído."),
+        ])
+        result = AgentRunner(create_registry()).run_persisted(
+            "Pergunta persistida",
+            provider,
+            ToolPolicy(require_confirmation=False),
+            connection,
+            preset="chat",
+            model="guilherme-ai",
+        )
+
+        self.assertIsNotNone(result.session_id)
+        session = get_agent_session(connection, int(result.session_id))
+        self.assertEqual(session["status"], "completed")
+        self.assertEqual(session["step_count"], 1)
+        self.assertEqual(session["finished_at"] is not None, True)
+        self.assertEqual(
+            list_agent_steps(connection, int(result.session_id))[0]["action_type"],
+            "final",
+        )
+        connection.close()
 
 
 class AssistantTests(unittest.TestCase):

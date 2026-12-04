@@ -1,6 +1,8 @@
 import json
 import logging
 import sys
+import hashlib
+import tempfile
 from typing import Any
 
 from .assistant import (
@@ -12,19 +14,55 @@ from .assistant import (
     search_web_intent,
 )
 from .analysis import analyze_project, analyze_spreadsheet, create_spreadsheet
-from .config import MAX_CONTEXT_MESSAGES
+from .agent import AgentRunner, OllamaAgentProvider, ToolPolicy
+from .config import (
+    AGENT_AUTONOMY_ENABLED,
+    AGENT_MAX_DURATION_SECONDS,
+    AGENT_MAX_STEPS,
+    AGENT_MAX_TOOL_CALLS,
+    AGENT_MODEL,
+    MAX_CONTEXT_MESSAGES,
+)
 from .database import (
+    add_memory_item,
     add_memory,
+    cleanup_memory_items,
     connect_database,
+    create_agent_schedule,
+    create_agent_task,
+    create_agent,
     delete_memory,
+    delete_memory_item,
     delete_note,
+    delete_agent_schedule,
+    delete_agent_task,
+    delete_installed_skill,
+    finalize_agent_session,
     get_agent_session,
+    get_agent_schedule,
+    get_agent_task,
+    get_system_policies,
     list_agent_sessions,
     list_agent_steps,
+    list_agent_audit,
+    list_agent_schedules,
+    list_agent_tasks,
+    list_agents,
+    list_installed_skills,
+    list_memory_items,
+    mark_agent_schedule_run,
     list_memories,
     list_notes,
     relevant_memories,
+    record_agent_audit,
+    record_agent_message,
     save_note,
+    set_agent_schedule_status,
+    set_agent_task_status,
+    set_installed_skill_status,
+    set_system_policies,
+    upsert_installed_skill,
+    update_agent_session_status,
 )
 from .documents import (
     DocumentError,
@@ -130,6 +168,25 @@ def _ensure_web_schema(connection: Any) -> None:
 
 def _serialize_rows(rows: list[Any]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
+
+
+def _serialize_agent_result(result: Any) -> dict[str, Any]:
+    return {
+        "sessionId": result.session_id,
+        "answer": result.answer,
+        "status": result.status,
+        "error": result.error,
+        "steps": [
+            {
+                "step": step.step,
+                "action": step.action,
+                "tool": step.tool,
+                "summary": step.result_summary,
+                "confirmed": step.confirmed,
+            }
+            for step in result.steps
+        ],
+    }
 
 
 def _conversation_id(request: dict[str, Any]) -> int:
@@ -253,6 +310,24 @@ def _run_action(request: dict[str, Any]) -> Any:
                 raise ValueError("Sessão do agente não encontrada.")
             return session
 
+        if action == "agent_status":
+            session_id = request.get("id")
+            status = request.get("status")
+            if isinstance(session_id, bool) or not isinstance(session_id, int):
+                raise ValueError("Identificador de sessão inválido.")
+            if status not in {"running", "cancelled", "paused", "waiting_confirmation", "completed", "failed", "timeout"}:
+                raise ValueError("Status da sessão inválido.")
+            if get_agent_session(connection, session_id) is None:
+                raise ValueError("Sessão do agente não encontrada.")
+            if status in {"cancelled", "completed", "failed", "timeout"}:
+                return finalize_agent_session(
+                    connection,
+                    session_id,
+                    status,
+                    error=request.get("error"),
+                )
+            return update_agent_session_status(connection, session_id, status)
+
         if action == "agent_steps":
             session_id = request.get("id")
             if isinstance(session_id, bool) or not isinstance(session_id, int):
@@ -260,6 +335,322 @@ def _run_action(request: dict[str, Any]) -> Any:
             if get_agent_session(connection, session_id) is None:
                 raise ValueError("Sessão do agente não encontrada.")
             return list_agent_steps(connection, session_id)
+
+        if action == "agent_audit":
+            session_id = request.get("id")
+            if isinstance(session_id, bool) or not isinstance(session_id, int):
+                raise ValueError("Identificador de sessão inválido.")
+            if get_agent_session(connection, session_id) is None:
+                raise ValueError("Sessão do agente não encontrada.")
+            return list_agent_audit(connection, session_id)
+
+        if action == "memory_list":
+            return list_memory_items(connection)
+
+        if action == "memory_add":
+            content = request.get("content")
+            if not isinstance(content, str):
+                raise ValueError("Conteúdo da memória inválido.")
+            return add_memory_item(
+                connection,
+                content,
+                category=str(request.get("category", "user")),
+                source=str(request.get("source", "user")),
+                confidence=request.get("confidence", 1.0),
+                expires_at=request.get("expiresAt"),
+            )
+
+        if action == "memory_delete":
+            memory_id = request.get("id")
+            if not delete_memory_item(connection, memory_id):
+                raise ValueError("Memória não encontrada.")
+            return {"deleted": True}
+
+        if action == "memory_cleanup":
+            return {"deleted": cleanup_memory_items(connection)}
+
+        if action == "skills_list":
+            return list_installed_skills(connection)
+
+        if action == "skill_install":
+            manifest = request.get("manifest")
+            if not isinstance(manifest, dict):
+                raise ValueError("Manifesto da skill inválido.")
+            name = manifest.get("name")
+            version = manifest.get("version")
+            description = manifest.get("description", "")
+            permissions = manifest.get("permissions", [])
+            tools = manifest.get("tools", [])
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(version, str)
+                or not version.strip()
+                or not isinstance(description, str)
+                or not isinstance(permissions, list)
+                or not isinstance(tools, list)
+                or any(not isinstance(item, str) for item in permissions + tools)
+            ):
+                raise ValueError("Manifesto da skill inválido.")
+            if not 1 <= len(name) <= 100 or len(description) > 500:
+                raise ValueError("Manifesto da skill excede os limites.")
+            canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True)
+            checksum = str(request.get("checksum", "")).strip()
+            actual_checksum = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if checksum and not hashlib.compare_digest(checksum, actual_checksum):
+                raise ValueError("Checksum da skill inválido.")
+            with tempfile.TemporaryDirectory(prefix="guilherme-skill-") as temporary:
+                if "\n" in temporary:
+                    raise ValueError("Caminho temporário inválido.")
+            return upsert_installed_skill(
+                connection,
+                name=name,
+                version=version,
+                description=description,
+                origin=str(request.get("origin", "local")),
+                checksum=request.get("checksum"),
+                manifest=manifest,
+            )
+
+        if action == "skill_status":
+            skill_id = request.get("id")
+            status = request.get("status")
+            if not isinstance(skill_id, int) or isinstance(skill_id, bool):
+                raise ValueError("Identificador da skill inválido.")
+            return set_installed_skill_status(connection, skill_id, status)
+
+        if action == "skill_delete":
+            skill_id = request.get("id")
+            if not isinstance(skill_id, int) or isinstance(skill_id, bool):
+                raise ValueError("Identificador da skill inválido.")
+            if not delete_installed_skill(connection, skill_id):
+                raise ValueError("Skill não encontrada.")
+            return {"deleted": True}
+
+        if action == "tasks_list":
+            return list_agent_tasks(connection)
+
+        if action == "task_create":
+            return create_agent_task(
+                connection,
+                name=request.get("name"),
+                prompt=request.get("prompt"),
+                preset=str(request.get("preset", "chat")),
+                max_runs=request.get("maxRuns", 1),
+                timeout_seconds=request.get("timeoutSeconds", 900),
+                policy=request.get("policy"),
+            )
+
+        if action == "task_status":
+            task_id = request.get("id")
+            status = request.get("status")
+            if not isinstance(task_id, int) or isinstance(task_id, bool):
+                raise ValueError("Identificador da tarefa inválido.")
+            return set_agent_task_status(connection, task_id, status)
+
+        if action == "task_delete":
+            task_id = request.get("id")
+            if not isinstance(task_id, int) or isinstance(task_id, bool):
+                raise ValueError("Identificador da tarefa inválido.")
+            if not delete_agent_task(connection, task_id):
+                raise ValueError("Tarefa não encontrada.")
+            return {"deleted": True}
+
+        if action == "schedules_list":
+            return list_agent_schedules(connection)
+
+        if action == "schedule_create":
+            task_id = request.get("taskId")
+            if not isinstance(task_id, int) or isinstance(task_id, bool):
+                raise ValueError("Identificador da tarefa inválido.")
+            return create_agent_schedule(
+                connection,
+                task_id=task_id,
+                interval_seconds=request.get("intervalSeconds"),
+                cron_expression=request.get("cronExpression"),
+                timezone=str(request.get("timezone", "America/Sao_Paulo")),
+            )
+
+        if action == "schedule_status":
+            schedule_id = request.get("id")
+            status = request.get("status")
+            if not isinstance(schedule_id, int) or isinstance(schedule_id, bool):
+                raise ValueError("Identificador da agenda inválido.")
+            return set_agent_schedule_status(connection, schedule_id, status)
+
+        if action == "schedule_run":
+            schedule_id = request.get("id")
+            if not isinstance(schedule_id, int) or isinstance(schedule_id, bool):
+                raise ValueError("Identificador da agenda inválido.")
+            schedule = get_agent_schedule(connection, schedule_id)
+            if schedule is None:
+                raise ValueError("Agenda não encontrada.")
+            if schedule["status"] != "active":
+                raise ValueError("A agenda está pausada.")
+            task = get_agent_task(connection, int(schedule["task_id"]))
+            if task is None:
+                raise ValueError("Tarefa da agenda não encontrada.")
+            provider = OllamaAgentProvider(model=AGENT_MODEL)
+            policy = ToolPolicy(
+                allowed_tools=("calculadora", "data_hora"),
+                allowed_permissions=("read",),
+                max_steps=min(6, AGENT_MAX_STEPS),
+                timeout_seconds=float(task["timeout_seconds"]),
+                require_confirmation=True,
+                allow_network=False,
+                allow_filesystem=False,
+                max_tool_calls=20,
+            )
+            runner = AgentRunner(TOOL_REGISTRY)
+            result = runner.run_persisted(
+                str(task["prompt"]),
+                provider,
+                policy,
+                connection,
+                preset=str(task["preset"]),
+                model=provider.model,
+            )
+            mark_agent_schedule_run(
+                connection,
+                schedule_id,
+                status="failed" if result.status != "completed" else "completed",
+                error=result.error,
+            )
+            return _serialize_agent_result(result)
+
+        if action == "schedule_delete":
+            schedule_id = request.get("id")
+            if not isinstance(schedule_id, int) or isinstance(schedule_id, bool):
+                raise ValueError("Identificador da agenda inválido.")
+            if not delete_agent_schedule(connection, schedule_id):
+                raise ValueError("Agenda não encontrada.")
+            return {"deleted": True}
+
+        if action == "system_policies":
+            return get_system_policies(connection)
+
+        if action == "system_policies_update":
+            policies = request.get("policies")
+            if not isinstance(policies, dict):
+                raise ValueError("Políticas inválidas.")
+            return set_system_policies(connection, policies)
+
+        if action == "multiagents_list":
+            return list_agents(connection)
+
+        if action == "multiagent_create":
+            return create_agent(
+                connection,
+                name=request.get("name"),
+                role=request.get("role"),
+                preset=str(request.get("preset", "chat")),
+                config=request.get("config"),
+            )
+
+        if action == "multiagent_delegate":
+            return record_agent_message(
+                connection,
+                parent_session_id=request.get("parentSessionId"),
+                target_session_id=request.get("targetSessionId"),
+                sender_agent_id=request.get("senderAgentId"),
+                receiver_agent_id=request.get("receiverAgentId"),
+                message_type="delegation",
+                content=request.get("content"),
+                depth=request.get("depth", 0),
+            )
+
+        if action == "agent_run":
+            question = request.get("question")
+            if not isinstance(question, str) or not question.strip() or len(question) > 4000:
+                raise ValueError("A pergunta do agente deve ter entre 1 e 4.000 caracteres.")
+            provider_name = request.get("provider", "ollama")
+            if provider_name != "ollama":
+                raise ValueError("Na fase atual, o agente suporta somente Ollama.")
+            model = request.get("model")
+            if model is not None and (not isinstance(model, str) or len(model) > 100):
+                raise ValueError("Modelo do agente inválido.")
+            conversation_id = request.get("conversationId")
+            if conversation_id is not None:
+                if isinstance(conversation_id, bool) or not isinstance(conversation_id, int):
+                    raise ValueError("Identificador de conversa inválido.")
+
+            max_steps = request.get("maxSteps", AGENT_MAX_STEPS)
+            max_duration = request.get("timeoutSeconds", AGENT_MAX_DURATION_SECONDS)
+            if (
+                isinstance(max_steps, bool)
+                or not isinstance(max_steps, int)
+                or not 1 <= max_steps <= AGENT_MAX_STEPS
+            ):
+                raise ValueError("Limite de etapas do agente inválido.")
+            if (
+                isinstance(max_duration, bool)
+                or not isinstance(max_duration, int)
+                or not 1 <= max_duration <= AGENT_MAX_DURATION_SECONDS
+            ):
+                raise ValueError("Timeout do agente inválido.")
+            max_tool_calls = request.get("maxToolCalls", AGENT_MAX_TOOL_CALLS)
+            if (
+                isinstance(max_tool_calls, bool)
+                or not isinstance(max_tool_calls, int)
+                or not 1 <= max_tool_calls <= AGENT_MAX_TOOL_CALLS
+            ):
+                raise ValueError("Limite de chamadas de ferramentas inválido.")
+            allowed_tools = request.get("allowedTools")
+            if allowed_tools is not None:
+                if (
+                    not isinstance(allowed_tools, list)
+                    or len(allowed_tools) > 20
+                    or any(not isinstance(name, str) or len(name) > 100 for name in allowed_tools)
+                ):
+                    raise ValueError("Lista de ferramentas do agente inválida.")
+                allowed_tools = tuple(dict.fromkeys(allowed_tools))
+            else:
+                allowed_tools = ("calculadora", "data_hora", "web_search", "web_fetch")
+
+            allow_network = request.get("allowNetwork", False)
+            require_confirmation = request.get("requireConfirmation", True)
+            if not isinstance(allow_network, bool) or not isinstance(require_confirmation, bool):
+                raise ValueError("A política de rede ou confirmação é inválida.")
+
+            provider = OllamaAgentProvider(model=model or AGENT_MODEL)
+            policy = ToolPolicy(
+                allowed_tools=allowed_tools,
+                allowed_permissions=("read",),
+                max_steps=max_steps,
+                timeout_seconds=float(max_duration),
+                require_confirmation=require_confirmation,
+                allow_network=allow_network,
+                allow_filesystem=False,
+                max_tool_calls=max_tool_calls,
+            )
+            runner = AgentRunner(
+                TOOL_REGISTRY,
+                confirmation_handler=(lambda confirmation: require_confirmation is False)
+                if not require_confirmation
+                else None,
+            )
+            result = runner.run_persisted(
+                question.strip(),
+                provider,
+                policy,
+                connection,
+                conversation_id=conversation_id,
+                preset=request.get("preset", "chat"),
+                model=provider.model,
+            )
+            record_agent_audit(
+                connection,
+                session_id=result.session_id,
+                event_type="agent_run",
+                status=result.status,
+                details={
+                    "stepCount": len(result.steps),
+                    "toolCalls": sum(step.action == "tool" for step in result.steps),
+                    "provider": provider.name,
+                    "model": provider.model,
+                },
+            )
+            return _serialize_agent_result(result)
 
         if action == "agent_tools":
             return [

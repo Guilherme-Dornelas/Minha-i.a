@@ -46,6 +46,7 @@ import remarkGfm from "remark-gfm";
 
 type Page = "chat" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
+type ChatMode = "chat" | "agent";
 type WebSource = { title: string; url: string; description: string };
 type GmailStatus = { configured: boolean; connected: boolean; email: string | null };
 type GmailMessageSummary = {
@@ -180,6 +181,9 @@ function App() {
   const [question, setQuestion] = useState("");
   const [useLibrary, setUseLibrary] = useState(true);
   const [provider, setProvider] = useState<ChatProvider>("ollama");
+  const [chatMode, setChatMode] = useState<ChatMode>("chat");
+  const [agentSessionId, setAgentSessionId] = useState<number | null>(null);
+  const [agentConfirmationPending, setAgentConfirmationPending] = useState(false);
   const [allowPrivateContext, setAllowPrivateContext] = useState(false);
   const [ocrScans, setOcrScans] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
@@ -345,9 +349,134 @@ function App() {
     }
   };
 
+  const respondAgentConfirmation = async (confirmed: boolean) => {
+    if (!agentSessionId) return;
+    try {
+      await api<{ status: string }>(`/api/agents/${agentSessionId}/confirm`, {
+        method: "POST",
+        body: JSON.stringify({ confirmed }),
+      });
+      setAgentConfirmationPending(false);
+      setNotice(confirmed ? "Ação confirmada. Execute uma nova solicitação para continuar." : "Ação recusada.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível registrar a confirmação.");
+    }
+  };
+
+  const cancelAgent = async () => {
+    if (!agentSessionId) return;
+    try {
+      await api<{ status: string }>(`/api/agents/${agentSessionId}/cancel`, { method: "POST" });
+      setNotice("Cancelamento solicitado.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível cancelar o agente.");
+    }
+  };
+
+  const sendAgentMessage = async (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed || busy || !conversationId) return;
+    setError("");
+    setNotice("");
+    setQuestion("");
+    setBusy(true);
+    const userMessage: Message = {
+      id: `agent-user-${Date.now()}`,
+      role: "user",
+      content: trimmed,
+    };
+    const assistantId = `agent-assistant-${Date.now()}`;
+    setMessages((current) => [
+      ...current,
+      userMessage,
+      { id: assistantId, role: "assistant", content: "", loading: true, provider: "ollama" },
+    ]);
+    try {
+      const response = await fetch("/api/agents/run", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          question: trimmed,
+          conversationId,
+          provider: "ollama",
+          preset: "chat",
+          allowNetwork: false,
+          requireConfirmation: true,
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(body.error || "Não foi possível iniciar o agente.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let eventName = "message";
+      let finalAnswer = "";
+      let completed = false;
+      const processEvent = (raw: string) => {
+        let data = "";
+        for (const line of raw.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (!data) return;
+        const event = JSON.parse(data) as {
+          sessionId?: number;
+          answer?: string;
+          status?: string;
+          error?: string;
+          message?: string;
+        };
+        if (eventName === "confirmation_required") {
+          setAgentSessionId(event.sessionId ?? null);
+          setAgentConfirmationPending(true);
+          setNotice(event.message || "Uma ação requer confirmação.");
+        }
+        if (eventName === "done") {
+          completed = true;
+          setAgentSessionId(event.sessionId ?? null);
+          setAgentConfirmationPending(false);
+          finalAnswer = event.answer || "";
+          setMessages((current) => current.map((message) => message.id === assistantId
+            ? {
+              ...message,
+              content: finalAnswer,
+              provider: "ollama",
+              loading: false,
+            }
+            : message));
+        }
+        if (eventName === "error") {
+          throw new Error(event.error || "Falha ao executar o agente.");
+        }
+        eventName = "message";
+      };
+      while (true) {
+        const { value: chunk, done } = await reader.read();
+        buffer += decoder.decode(chunk, { stream: !done });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() ?? "";
+        for (const event of events) processEvent(event);
+        if (done) break;
+      }
+      if (buffer.trim()) processEvent(buffer);
+      if (!completed) throw new Error("A execução do agente terminou sem resultado.");
+    } catch (cause) {
+      setMessages((current) => current.filter((message) => message.id !== assistantId));
+      setError(cause instanceof Error ? cause.message : "Falha ao executar o agente.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendMessage = async (value: string, gmailMessageId?: string) => {
     const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
+    if (chatMode === "agent") {
+      await sendAgentMessage(trimmed);
+      return;
+    }
     if (provider === "gemini" && gmailMessageId && !allowPrivateContext) {
       setError("Para usar conteúdo do Gmail com Gemini, autorize o envio de contexto privado.");
       return;
@@ -1037,6 +1166,19 @@ function App() {
                       </button>
                       <input ref={fileInput} type="file" accept=".txt,.pdf" hidden onChange={(event) => void uploadFile(event.target.files?.[0])} />
                       <span className="composer-divider" />
+                      <label className="mode-select provider-select">
+                        <Sparkles size={14} />
+                        <select
+                          value={chatMode}
+                          onChange={(event) => setChatMode(event.target.value === "agent" ? "agent" : "chat")}
+                          aria-label="Modo da conversa"
+                        >
+                          <option value="chat">Chat</option>
+                          <option value="agent">Agente</option>
+                        </select>
+                        <ChevronDown size={13} />
+                      </label>
+                      <span className="composer-divider" />
                       <label className="mode-select">
                         <BookOpen size={14} />
                         <select value={useLibrary ? "library" : "chat"} onChange={(event) => setUseLibrary(event.target.value === "library")} aria-label="Modo de conversa">
@@ -1066,12 +1208,26 @@ function App() {
                     <div className="composer-right">
                       <span className="model-chip"><span /> {health?.chatModel ?? "guilherme-ai"}</span>
                       <button type="button" className="composer-icon mic-disabled" title="Voz: configuração opcional"><Activity size={17} /></button>
+                      {chatMode === "agent" && busy && (
+                        <button type="button" className="composer-icon" onClick={() => void cancelAgent()} title="Parar agente">
+                          <X size={17} />
+                        </button>
+                      )}
                       <button type="submit" className="send-button" disabled={!question.trim() || busy || !conversationId} aria-label="Enviar mensagem">
                         {busy ? <LoaderCircle className="spin" size={17} /> : <ArrowUp size={18} />}
                       </button>
                     </div>
                   </div>
                 </form>
+                {chatMode === "agent" && agentConfirmationPending && (
+                  <div className="gemini-privacy">
+                    <p role="note">Uma ferramenta sensível aguarda sua confirmação explícita.</p>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="primary-button" onClick={() => void respondAgentConfirmation(true)}>Aprovar</button>
+                      <button type="button" className="primary-button" onClick={() => void respondAgentConfirmation(false)}>Negar</button>
+                    </div>
+                  </div>
+                )}
                 {provider === "gemini" && (
                   <div className="gemini-privacy">
                     <p role="note">A mensagem será processada pela API Gemini na nuvem. A chave permanece no backend.</p>
