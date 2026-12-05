@@ -21,6 +21,7 @@ from guilherme_ai.database import (
     clear_history,
     connect_database,
     delete_all_memories,
+    create_agent_task,
     create_agent_session,
     finalize_agent_session,
     get_agent_session,
@@ -30,6 +31,7 @@ from guilherme_ai.database import (
     list_memories,
     load_history,
     register_agent_step,
+    record_agent_task_run,
     save_message,
     sanitize_persisted_text,
     update_agent_session_status,
@@ -221,6 +223,50 @@ class DatabaseTests(unittest.TestCase):
                 999,
                 step_number=1,
                 action_type="tool",
+            )
+
+    def test_agent_task_runs_are_recorded_and_respect_run_limit(self):
+        task = create_agent_task(
+            self.connection,
+            name="Tarefa limitada",
+            prompt="Execute com limite.",
+            max_runs=2,
+        )
+        task_id = int(task["id"])
+
+        first = record_agent_task_run(
+            self.connection,
+            task_id,
+            session_id=None,
+            status="completed",
+        )
+        self.assertEqual(first["attempts"], 1)
+        task_state = self.connection.execute(
+            "SELECT run_count, status FROM agent_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        self.assertEqual(tuple(task_state), (1, "paused"))
+
+        second = record_agent_task_run(
+            self.connection,
+            task_id,
+            session_id=None,
+            status="failed",
+            error="token=secret",
+        )
+        self.assertEqual(second["attempts"], 2)
+        self.assertEqual(second["error_sanitized"], "[redacted]")
+        task_state = self.connection.execute(
+            "SELECT run_count, status FROM agent_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        self.assertEqual(tuple(task_state), (2, "completed"))
+        with self.assertRaisesRegex(ValueError, "Limite máximo"):
+            record_agent_task_run(
+                self.connection,
+                task_id,
+                session_id=None,
+                status="completed",
             )
 
     def test_persisted_text_is_sanitized_and_limited(self):
@@ -497,6 +543,35 @@ class ControlledFilesystemTests(unittest.TestCase):
             self.assertIn("+depois", result["diff"])
             self.assertEqual((root / "note.txt").read_text(encoding="utf-8"), "antes")
 
+    def test_write_overwrite_creates_backup_in_logical_trash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "note.txt"
+            target.write_text("conteúdo anterior", encoding="utf-8")
+
+            result = filesystem_write_preview({
+                "path": "note.txt",
+                "content": "conteúdo novo",
+                "dryRun": False,
+            }, root)
+
+            backup = root / result["backupPath"]
+            self.assertEqual(target.read_text(encoding="utf-8"), "conteúdo novo")
+            self.assertEqual(backup.read_text(encoding="utf-8"), "conteúdo anterior")
+            self.assertEqual(backup.parent, root / ".trash")
+
+    def test_write_preview_rejects_oversized_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "large.txt").write_bytes(b"x" * 1_000_001)
+
+            with self.assertRaisesRegex(FilesystemToolError, "limite"):
+                filesystem_write_preview({
+                    "path": "large.txt",
+                    "content": "substituir",
+                    "dryRun": True,
+                }, root)
+
     def test_sensitive_file_is_blocked(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -538,6 +613,11 @@ class ToolRegistryTests(unittest.TestCase):
             registry.execute_payload("calculadora", {"expression": "6 * 7"}),
             42.0,
         )
+        with self.assertRaisesRegex(ToolError, "dryRun"):
+            registry.validate_arguments(
+                "filesystem_write",
+                {"path": "sandbox/teste-agente.txt", "content": "teste"},
+            )
         with self.assertRaisesRegex(ToolError, "obrigatórios"):
             registry.validate_arguments("calculadora", {})
         with self.assertRaisesRegex(ToolError, "não autorizados"):
@@ -757,6 +837,132 @@ class AgentRunnerTests(unittest.TestCase):
 
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.steps[0].action, "tool")
+
+    def test_filesystem_write_requires_its_specific_policy_flag(self):
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "filesystem_write",
+            "Escreve um arquivo.",
+            lambda _arguments: "escrito",
+            permission="write",
+            requires_confirmation=True,
+            category="filesystem_write",
+            input_schema={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        ))
+        provider = self.FakeProvider([
+            AgentAction("tool", tool="filesystem_write", arguments={"path": "note.txt"}),
+        ])
+
+        result = AgentRunner(registry).run(
+            "Escreva um arquivo",
+            provider,
+            ToolPolicy(
+                allowed_tools=("filesystem_write",),
+                allowed_permissions=("read", "write"),
+                require_confirmation=False,
+                allow_filesystem=True,
+            ),
+        )
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("Escrita de arquivos bloqueada", result.error)
+
+    def test_filesystem_write_dry_run_returns_diff_without_confirmation_or_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = ToolRegistry()
+            registry.register(Tool(
+                "filesystem_write",
+                "Previsualiza ou escreve um arquivo.",
+                lambda arguments: filesystem_write_preview(arguments, root),
+                permission="write",
+                requires_confirmation=True,
+                category="filesystem_write",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"},
+                        "dryRun": {"type": "boolean"},
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": False,
+                },
+            ))
+            provider = self.FakeProvider([
+                AgentAction("tool", tool="filesystem_write", arguments={
+                    "path": "sandbox/teste-agente.txt",
+                    "content": "teste de confirmação",
+                    "dryRun": True,
+                }),
+                AgentAction("final", answer="Prévia pronta."),
+            ])
+
+            result = AgentRunner(registry).run(
+                "Prepare uma prévia",
+                provider,
+                ToolPolicy(
+                    allowed_tools=("filesystem_write",),
+                    allowed_permissions=("read", "write"),
+                    require_confirmation=True,
+                    allow_filesystem=True,
+                    allow_filesystem_write=True,
+                ),
+            )
+
+            self.assertEqual(result.status, "completed")
+            self.assertIn("+teste de confirmação", result.steps[0].result_summary)
+            self.assertFalse((root / "sandbox" / "teste-agente.txt").exists())
+
+    def test_filesystem_write_is_not_executed_without_explicit_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = ToolRegistry()
+            registry.register(Tool(
+                "filesystem_write",
+                "Previsualiza ou escreve um arquivo.",
+                lambda arguments: filesystem_write_preview(arguments, root),
+                permission="write",
+                requires_confirmation=True,
+                category="filesystem_write",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"},
+                        "dryRun": {"type": "boolean"},
+                    },
+                    "required": ["path", "content"],
+                    "additionalProperties": False,
+                },
+            ))
+            provider = self.FakeProvider([
+                AgentAction("tool", tool="filesystem_write", arguments={
+                    "path": "sandbox/teste-agente.txt",
+                    "content": "teste de confirmação",
+                    "dryRun": False,
+                }),
+            ])
+
+            result = AgentRunner(registry).run(
+                "Escreva após confirmação",
+                provider,
+                ToolPolicy(
+                    allowed_tools=("filesystem_write",),
+                    allowed_permissions=("read", "write"),
+                    require_confirmation=True,
+                    allow_filesystem=True,
+                    allow_filesystem_write=True,
+                ),
+            )
+
+            self.assertEqual(result.status, "confirmation_required")
+            self.assertFalse((root / "sandbox" / "teste-agente.txt").exists())
 
     def test_remaining_total_timeout_is_used_across_decision_and_tool(self):
         registry = ToolRegistry()

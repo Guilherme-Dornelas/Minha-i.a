@@ -11,6 +11,14 @@ export function requireInteger(value: unknown, name: string): number {
   return Number(value);
 }
 
+export function optionalBoolean(value: unknown, name: string, defaultValue: boolean): boolean {
+  if (value === undefined) return defaultValue;
+  if (typeof value !== "boolean") {
+    throw new HttpError(`${name} deve ser booleano.`, 400);
+  }
+  return value;
+}
+
 export function validateImageUpload(filename: unknown, contentBase64: unknown, mimeType?: unknown) {
   if (
     typeof filename !== "string"

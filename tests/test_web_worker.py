@@ -8,11 +8,20 @@ from unittest.mock import patch
 from guilherme_ai.assistant import WebSearchIntent
 from guilherme_ai.database import (
     connect_database,
+    create_agent_schedule,
     create_agent_session,
+    create_agent_task,
+    get_agent_session,
+    list_agent_steps,
     register_agent_step,
     save_message,
+    set_agent_task_status,
+    set_system_policies,
+    set_agent_schedule_status,
+    update_agent_session_status,
 )
 from guilherme_ai import web_worker
+from guilherme_ai.tools import Tool, ToolRegistry
 
 
 class WebWorkerTests(unittest.TestCase):
@@ -87,6 +96,17 @@ class WebWorkerTests(unittest.TestCase):
         self.assertIsInstance(result["sessionId"], int)
         self.assertEqual(result["steps"][0]["action"], "final")
 
+    def test_agent_run_is_blocked_by_emergency_stop(self):
+        connection = self._connect()
+        set_system_policies(connection, {"emergencyStop": True})
+        connection.close()
+
+        with self.assertRaisesRegex(ValueError, "parada de emergência está ativa"):
+            self._run({
+                "action": "agent_run",
+                "question": "Responda de forma segura.",
+            })
+
     def test_agent_run_rejects_invalid_policy(self):
         with self.assertRaisesRegex(ValueError, "etapas"):
             self._run({
@@ -95,6 +115,324 @@ class WebWorkerTests(unittest.TestCase):
                 "provider": "ollama",
                 "maxSteps": 0,
             })
+
+    def test_agent_run_rejects_non_boolean_filesystem_policy(self):
+        for key in ("allowFilesystem", "allowFilesystemWrite", "allowFilesystemDelete"):
+            for value in ("true", 1, None):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaisesRegex(ValueError, "sistema de arquivos"):
+                        self._run({
+                            "action": "agent_run",
+                            "question": "Teste",
+                            key: value,
+                        })
+
+    def test_agent_run_requires_base_filesystem_permission_for_mutations(self):
+        for key in ("allowFilesystemWrite", "allowFilesystemDelete"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "exige allowFilesystem"):
+                    self._run({
+                        "action": "agent_run",
+                        "question": "Teste",
+                        key: True,
+                    })
+
+    def test_agent_run_exposes_filesystem_tools_only_when_requested(self):
+        class FakeProvider:
+            name = "ollama"
+            model = "guilherme-ai"
+
+            def __init__(self):
+                self.tools = []
+
+            def decide(self, messages, tools):
+                from guilherme_ai.agent import AgentAction
+                self.tools = tools
+                return AgentAction("final", answer="Resposta segura.")
+
+        provider = FakeProvider()
+        with patch.object(web_worker, "OllamaAgentProvider", return_value=provider):
+            self._run({
+                "action": "agent_run",
+                "question": "Teste com permissões padrão",
+            })
+        default_names = {tool["name"] for tool in provider.tools}
+        self.assertNotIn("filesystem_read", default_names)
+        self.assertNotIn("filesystem_write", default_names)
+        self.assertNotIn("filesystem_delete", default_names)
+
+        provider = FakeProvider()
+        with patch.object(web_worker, "OllamaAgentProvider", return_value=provider):
+            self._run({
+                "action": "agent_run",
+                "question": "Teste leitura",
+                "allowFilesystem": True,
+            })
+        read_names = {tool["name"] for tool in provider.tools}
+        self.assertIn("filesystem_read", read_names)
+        self.assertNotIn("filesystem_write", read_names)
+        self.assertNotIn("filesystem_delete", read_names)
+
+        provider = FakeProvider()
+        with patch.object(web_worker, "OllamaAgentProvider", return_value=provider):
+            self._run({
+                "action": "agent_run",
+                "question": "Teste todas as permissões",
+                "allowFilesystem": True,
+                "allowFilesystemWrite": True,
+                "allowFilesystemDelete": True,
+            })
+        enabled_names = {tool["name"] for tool in provider.tools}
+        self.assertTrue({
+            "filesystem_read",
+            "filesystem_write",
+            "filesystem_delete",
+        }.issubset(enabled_names))
+
+    def test_agent_run_never_auto_confirms_filesystem_writes(self):
+        executed = []
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "filesystem_write",
+            "Escreve um arquivo.",
+            lambda arguments: executed.append(arguments) or "escrito",
+            permission="write",
+            requires_confirmation=True,
+            category="filesystem_write",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+        ))
+
+        class FakeProvider:
+            name = "ollama"
+            model = "guilherme-ai"
+
+            def decide(self, messages, tools):
+                from guilherme_ai.agent import AgentAction
+                return AgentAction(
+                    "tool",
+                    tool="filesystem_write",
+                    arguments={
+                        "path": "sandbox/teste-agente.txt",
+                        "content": "conteúdo privado da escrita",
+                        "dryRun": False,
+                    },
+                )
+
+        with (
+            patch.object(web_worker, "TOOL_REGISTRY", registry),
+            patch.object(web_worker, "OllamaAgentProvider", return_value=FakeProvider()),
+        ):
+            result = self._run({
+                "action": "agent_run",
+                "question": "Escreva um arquivo",
+                "allowFilesystem": True,
+                "allowFilesystemWrite": True,
+                "requireConfirmation": False,
+            })
+
+        self.assertEqual(result["status"], "waiting_confirmation", result)
+        self.assertEqual(executed, [])
+        self.assertEqual(
+            result["pendingConfirmation"]["arguments"]["content"],
+            "conteúdo privado da escrita",
+        )
+        self.assertNotIn(
+            "conteúdo privado da escrita",
+            result["steps"][-1]["summary"],
+        )
+
+    def test_agent_confirm_action_executes_only_after_explicit_confirmation(self):
+        project = Path(self.temporary.name) / "project"
+        project.mkdir()
+        executed = []
+
+        def write_file(arguments):
+            target = project / arguments["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(arguments["content"], encoding="utf-8")
+            executed.append(target)
+            return {"path": arguments["path"], "dryRun": False}
+
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "filesystem_write",
+            "Escreve um arquivo.",
+            write_file,
+            permission="write",
+            requires_confirmation=True,
+            category="filesystem_write",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+        ))
+        connection = self._connect()
+        session = create_agent_session(
+            connection,
+            preset="chat",
+            provider="ollama",
+            model="guilherme-ai",
+            question="Criar arquivo",
+        )
+        session_id = int(session["id"])
+        update_agent_session_status(connection, session_id, "waiting_confirmation")
+        connection.close()
+
+        with patch.object(web_worker, "TOOL_REGISTRY", registry):
+            result = self._run({
+                "action": "agent_confirm_action",
+                "id": session_id,
+                "confirmed": True,
+                "tool": "filesystem_write",
+                "arguments": {
+                    "path": "sandbox/teste-agente.txt",
+                    "content": "teste de confirmação",
+                    "dryRun": False,
+                },
+                "allowFilesystem": True,
+                "allowFilesystemWrite": True,
+            })
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(executed), 1)
+        self.assertEqual(
+            executed[0].read_text(encoding="utf-8"),
+            "teste de confirmação",
+        )
+        connection = self._connect()
+        self.assertEqual(get_agent_session(connection, session_id)["status"], "completed")
+        self.assertEqual(
+            list_agent_steps(connection, session_id)[-1]["confirmation"],
+            1,
+        )
+        connection.close()
+
+    def test_agent_confirm_action_rechecks_write_permission(self):
+        executed = []
+        registry = ToolRegistry()
+        registry.register(Tool(
+            "filesystem_write",
+            "Escreve um arquivo.",
+            lambda arguments: executed.append(arguments) or "escrito",
+            permission="write",
+            requires_confirmation=True,
+            category="filesystem_write",
+            input_schema={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        ))
+        connection = self._connect()
+        session = create_agent_session(
+            connection,
+            preset="chat",
+            provider="ollama",
+            model="guilherme-ai",
+            question="Criar arquivo",
+        )
+        session_id = int(session["id"])
+        update_agent_session_status(connection, session_id, "waiting_confirmation")
+        connection.close()
+
+        with patch.object(web_worker, "TOOL_REGISTRY", registry):
+            with self.assertRaisesRegex(ValueError, "escrita de arquivos"):
+                self._run({
+                    "action": "agent_confirm_action",
+                    "id": session_id,
+                    "confirmed": True,
+                    "tool": "filesystem_write",
+                    "arguments": {"path": "sandbox/teste-agente.txt"},
+                    "allowFilesystem": True,
+                })
+
+        self.assertEqual(executed, [])
+
+    def test_schedule_run_requires_explicit_scheduler_policy(self):
+        connection = self._connect()
+        task = create_agent_task(
+            connection,
+            name="Tarefa",
+            prompt="Faça uma consulta segura.",
+        )
+        task_id = int(task["id"])
+        schedule = create_agent_schedule(
+            connection,
+            task_id=task_id,
+            interval_seconds=60,
+        )
+        schedule_id = int(schedule["id"])
+        set_agent_task_status(connection, task_id, "active")
+        set_agent_schedule_status(connection, schedule_id, "active")
+        connection.close()
+
+        with patch.object(web_worker, "AGENT_AUTONOMY_ENABLED", True):
+            with self.assertRaisesRegex(ValueError, "desativada por política"):
+                self._run({"action": "schedule_run", "id": schedule_id})
+
+    def test_schedule_run_records_a_bounded_successful_task_run(self):
+        connection = self._connect()
+        task = create_agent_task(
+            connection,
+            name="Tarefa única",
+            prompt="Faça uma consulta segura.",
+            max_runs=1,
+        )
+        task_id = int(task["id"])
+        schedule = create_agent_schedule(
+            connection,
+            task_id=task_id,
+            interval_seconds=60,
+        )
+        schedule_id = int(schedule["id"])
+        set_agent_task_status(connection, task_id, "active")
+        set_agent_schedule_status(connection, schedule_id, "active")
+        set_system_policies(connection, {"schedulerEnabled": True})
+        connection.close()
+
+        class FakeProvider:
+            name = "ollama"
+            model = "guilherme-ai"
+
+            def decide(self, messages, tools):
+                from guilherme_ai.agent import AgentAction
+                return AgentAction("final", answer="Tarefa concluída.")
+
+        with (
+            patch.object(web_worker, "AGENT_AUTONOMY_ENABLED", True),
+            patch.object(web_worker, "OllamaAgentProvider", return_value=FakeProvider()),
+        ):
+            result = self._run({"action": "schedule_run", "id": schedule_id})
+
+        self.assertEqual(result["status"], "completed")
+        connection = self._connect()
+        task_row = connection.execute(
+            "SELECT status, run_count FROM agent_tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        self.assertEqual(tuple(task_row), ("completed", 1))
+        run = connection.execute(
+            "SELECT status, attempts FROM agent_task_runs WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        self.assertEqual(tuple(run), ("completed", 1))
+        connection.close()
 
     def test_agent_tools_action_reports_declared_capabilities(self):
         tools = self._run({"action": "agent_tools"})
@@ -109,6 +447,29 @@ class WebWorkerTests(unittest.TestCase):
         self.assertFalse(web_search["requiresConfirmation"])
         self.assertFalse(web_search["offline"])
         self.assertEqual(web_search["inputSchema"]["type"], "object")
+
+    def test_direct_tool_endpoint_blocks_filesystem_and_process_tools(self):
+        self.assertEqual(
+            self._run({
+                "action": "execute_tool",
+                "name": "calculadora",
+                "input": "1 + 2",
+            }),
+            {"result": 3.0},
+        )
+        for name in (
+            "filesystem_read",
+            "filesystem_write",
+            "filesystem_delete",
+            "process_run",
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "modo Agente autorizado"):
+                    self._run({
+                        "action": "execute_tool",
+                        "name": name,
+                        "input": "{}",
+                    })
 
     def test_existing_history_is_migrated_once_into_default_conversation(self):
         connection = self._connect()

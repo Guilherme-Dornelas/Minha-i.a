@@ -1,5 +1,8 @@
 import difflib
 import os
+import shutil
+import tempfile
+from uuid import uuid4
 from pathlib import Path
 
 
@@ -29,6 +32,8 @@ def resolve_sandbox_path(argument: object, root: Path) -> Path:
         raise FilesystemToolError("O caminho está fora do sandbox permitido.") from error
     if candidate.name.casefold() in SENSITIVE_NAMES or ".env" in candidate.name.casefold():
         raise FilesystemToolError("Arquivos sensíveis são bloqueados.")
+    if ".trash" in (part.casefold() for part in candidate.relative_to(root).parts):
+        raise FilesystemToolError("A lixeira lógica é reservada.")
     if candidate.exists() and candidate.is_symlink():
         raise FilesystemToolError("Symlinks não são permitidos.")
     return candidate
@@ -51,11 +56,15 @@ def filesystem_write_preview(argument: object, root: Path) -> dict[str, object]:
         raise FilesystemToolError("Argumentos de escrita inválidos.")
     path = resolve_sandbox_path(argument.get("path"), root)
     content = argument.get("content")
-    dry_run = argument.get("dryRun", True)
+    dry_run = argument.get("dryRun")
     if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_FILE_BYTES:
         raise FilesystemToolError("Conteúdo inválido ou acima do limite.")
     if not isinstance(dry_run, bool):
         raise FilesystemToolError("O modo dry-run é inválido.")
+    if path.exists() and not path.is_file():
+        raise FilesystemToolError("O destino não é um arquivo.")
+    if path.is_file() and path.stat().st_size > MAX_FILE_BYTES:
+        raise FilesystemToolError("Arquivo existente excede o limite.")
     before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     diff = "\n".join(difflib.unified_diff(
         before.splitlines(),
@@ -67,8 +76,47 @@ def filesystem_write_preview(argument: object, root: Path) -> dict[str, object]:
     if dry_run:
         return {"path": str(path.relative_to(root.resolve())), "dryRun": True, "diff": diff[:MAX_FILE_BYTES]}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    return {"path": str(path.relative_to(root.resolve())), "dryRun": False, "diff": diff[:MAX_FILE_BYTES]}
+    backup_path: Path | None = None
+    if path.is_file():
+        trash = root.resolve() / ".trash"
+        if trash.is_symlink():
+            raise FilesystemToolError("A lixeira lógica não pode ser um symlink.")
+        trash.mkdir(parents=True, exist_ok=True)
+        try:
+            trash.resolve().relative_to(root.resolve())
+        except ValueError as error:
+            raise FilesystemToolError("A lixeira lógica está fora do sandbox.") from error
+        backup_path = trash / f"{path.name}.{uuid4().hex}.backup"
+        shutil.copy2(path, backup_path)
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(content)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, path)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
+
+    result: dict[str, object] = {
+        "path": str(path.relative_to(root.resolve())),
+        "dryRun": False,
+        "diff": diff[:MAX_FILE_BYTES],
+    }
+    if backup_path is not None:
+        result["backupPath"] = str(backup_path.relative_to(root.resolve()))
+    return result
 
 
 def filesystem_delete_trash(argument: object, root: Path) -> dict[str, object]:

@@ -187,6 +187,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .gemini-privacy p { margin: 0; color: #e4bd76; }
 .gemini-privacy label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
 .gemini-privacy input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--accent); }
+.agent-permissions { display: flex; flex-wrap: wrap; gap: 7px 16px; padding: 9px 13px 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.agent-permissions label { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
+.agent-permissions input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--accent); }
+.agent-permissions input:disabled { cursor: not-allowed; }
 .tool-content { align-items: center; }
 .management-page { width: min(850px, 100%); padding: 44px 32px 55px; margin: 0 auto; }
 .page-heading { display: flex; align-items: center; gap: 13px; margin-bottom: 26px; }

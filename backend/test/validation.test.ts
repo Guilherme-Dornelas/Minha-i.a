@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   HttpError,
+  optionalBoolean,
   requireInteger,
   validateDocumentUpload,
   validateSpreadsheetUpload,
@@ -11,6 +12,14 @@ test("validates positive numeric route identifiers", () => {
   assert.equal(requireInteger("12", "Conversa"), 12);
   assert.throws(() => requireInteger("0", "Conversa"), HttpError);
   assert.throws(() => requireInteger("1e2", "Conversa"), HttpError);
+});
+
+test("validates optional filesystem policy flags as booleans with secure defaults", () => {
+  assert.equal(optionalBoolean(undefined, "allowFilesystem", false), false);
+  assert.equal(optionalBoolean(true, "allowFilesystem", false), true);
+  for (const value of ["true", 1, null]) {
+    assert.throws(() => optionalBoolean(value, "allowFilesystem", false), HttpError);
+  }
 });
 
 test("accepts a small Portuguese TXT upload and returns decoded bytes", () => {

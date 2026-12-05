@@ -674,7 +674,7 @@ def create_registry() -> ToolRegistry:
                 "content": {"type": "string", "maxLength": 1_000_000},
                 "dryRun": {"type": "boolean"},
             },
-            "required": ["path", "content"],
+            "required": ["path", "content", "dryRun"],
             "additionalProperties": False,
         },
         output_schema={"type": "object"},

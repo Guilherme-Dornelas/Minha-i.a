@@ -14,7 +14,7 @@ from .assistant import (
     search_web_intent,
 )
 from .analysis import analyze_project, analyze_spreadsheet, create_spreadsheet
-from .agent import AgentRunner, OllamaAgentProvider, ToolPolicy
+from .agent import AgentRunner, OllamaAgentProvider, ToolPolicy, sanitize_agent_value
 from .config import (
     AGENT_AUTONOMY_ENABLED,
     AGENT_MAX_DURATION_SECONDS,
@@ -56,6 +56,8 @@ from .database import (
     relevant_memories,
     record_agent_audit,
     record_agent_message,
+    record_agent_task_run,
+    register_agent_step,
     save_note,
     set_agent_schedule_status,
     set_agent_task_status,
@@ -171,7 +173,7 @@ def _serialize_rows(rows: list[Any]) -> list[dict[str, Any]]:
 
 
 def _serialize_agent_result(result: Any) -> dict[str, Any]:
-    return {
+    serialized = {
         "sessionId": result.session_id,
         "answer": result.answer,
         "status": result.status,
@@ -187,6 +189,13 @@ def _serialize_agent_result(result: Any) -> dict[str, Any]:
             for step in result.steps
         ],
     }
+    if result.pending_confirmation is not None:
+        serialized["pendingConfirmation"] = {
+            "action": result.pending_confirmation.action,
+            "tool": result.pending_confirmation.tool,
+            "arguments": result.pending_confirmation.arguments,
+        }
+    return serialized
 
 
 def _conversation_id(request: dict[str, Any]) -> int:
@@ -327,6 +336,91 @@ def _run_action(request: dict[str, Any]) -> Any:
                     error=request.get("error"),
                 )
             return update_agent_session_status(connection, session_id, status)
+
+        if action == "agent_confirm_action":
+            session_id = request.get("id")
+            tool_name = request.get("tool")
+            arguments = request.get("arguments")
+            confirmed = request.get("confirmed")
+            if isinstance(session_id, bool) or not isinstance(session_id, int):
+                raise ValueError("Identificador de sessão inválido.")
+            if confirmed is not True:
+                raise ValueError("A execução exige confirmação explícita.")
+            session = get_agent_session(connection, session_id)
+            if session is None or session["status"] != "waiting_confirmation":
+                raise ValueError("A sessão não aguarda confirmação.")
+            if get_system_policies(connection)["emergencyStop"]:
+                raise ValueError("A parada de emergência está ativa.")
+            if not isinstance(tool_name, str) or not isinstance(arguments, dict):
+                raise ValueError("A ação pendente é inválida.")
+
+            allow_filesystem = request.get("allowFilesystem", False)
+            allow_filesystem_write = request.get("allowFilesystemWrite", False)
+            allow_filesystem_delete = request.get("allowFilesystemDelete", False)
+            if not all(
+                isinstance(value, bool)
+                for value in (
+                    allow_filesystem,
+                    allow_filesystem_write,
+                    allow_filesystem_delete,
+                )
+            ):
+                raise ValueError("A política de acesso ao sistema de arquivos é inválida.")
+            if (allow_filesystem_write or allow_filesystem_delete) and not allow_filesystem:
+                raise ValueError("A escrita ou exclusão exige allowFilesystem habilitado.")
+
+            tool = next(
+                (item for item in TOOL_REGISTRY.available() if item.name == tool_name),
+                None,
+            )
+            if tool is None or not tool.category.startswith("filesystem"):
+                raise ValueError("A ferramenta pendente não pode ser confirmada.")
+            if not allow_filesystem:
+                raise ValueError("O acesso ao sistema de arquivos não foi autorizado.")
+            if tool.category == "filesystem_write" and not allow_filesystem_write:
+                raise ValueError("A escrita de arquivos não foi autorizada.")
+            if tool.category == "filesystem_delete" and not allow_filesystem_delete:
+                raise ValueError("A exclusão de arquivos não foi autorizada.")
+
+            validated_arguments = TOOL_REGISTRY.validate_arguments(tool_name, arguments)
+            update_agent_session_status(connection, session_id, "running")
+            try:
+                result = TOOL_REGISTRY.execute_payload(tool_name, validated_arguments)
+            except Exception as error:
+                safe_error = sanitize_agent_value(error)
+                finalize_agent_session(
+                    connection,
+                    session_id,
+                    "failed",
+                    error=safe_error,
+                )
+                raise
+
+            step_number = len(list_agent_steps(connection, session_id)) + 1
+            summary = sanitize_agent_value(result, tool.max_output_bytes)
+            register_agent_step(
+                connection,
+                session_id,
+                step_number=step_number,
+                action_type="tool",
+                tool_name=tool_name,
+                status="completed",
+                summary=summary[:1_024],
+                confirmation=True,
+                duration_ms=None,
+            )
+            finalized = finalize_agent_session(
+                connection,
+                session_id,
+                "completed",
+                step_count=step_number,
+            )
+            return {
+                "sessionId": int(finalized["id"]),
+                "status": "completed",
+                "tool": tool_name,
+                "summary": summary[:1_024],
+            }
 
         if action == "agent_steps":
             session_id = request.get("id")
@@ -487,16 +581,25 @@ def _run_action(request: dict[str, Any]) -> Any:
                 raise ValueError("Agenda não encontrada.")
             if schedule["status"] != "active":
                 raise ValueError("A agenda está pausada.")
+            policies = get_system_policies(connection)
+            if policies["emergencyStop"]:
+                raise ValueError("A parada de emergência está ativa.")
+            if not AGENT_AUTONOMY_ENABLED or not policies["schedulerEnabled"]:
+                raise ValueError("A execução do agendador está desativada por política.")
             task = get_agent_task(connection, int(schedule["task_id"]))
             if task is None:
                 raise ValueError("Tarefa da agenda não encontrada.")
+            if task["status"] != "active":
+                raise ValueError("A tarefa da agenda não está ativa.")
+            if int(task["run_count"]) >= int(task["max_runs"]):
+                raise ValueError("Limite máximo de execuções da tarefa atingido.")
             provider = OllamaAgentProvider(model=AGENT_MODEL)
             policy = ToolPolicy(
                 allowed_tools=("calculadora", "data_hora"),
                 allowed_permissions=("read",),
                 max_steps=min(6, AGENT_MAX_STEPS),
                 timeout_seconds=float(task["timeout_seconds"]),
-                require_confirmation=True,
+                require_confirmation=False,
                 allow_network=False,
                 allow_filesystem=False,
                 max_tool_calls=20,
@@ -509,6 +612,18 @@ def _run_action(request: dict[str, Any]) -> Any:
                 connection,
                 preset=str(task["preset"]),
                 model=provider.model,
+            )
+            task_run_status = (
+                result.status
+                if result.status in {"completed", "failed", "timeout", "cancelled", "blocked"}
+                else "failed"
+            )
+            record_agent_task_run(
+                connection,
+                int(task["id"]),
+                session_id=result.session_id,
+                status=task_run_status,
+                error=result.error or None,
             )
             mark_agent_schedule_run(
                 connection,
@@ -563,6 +678,8 @@ def _run_action(request: dict[str, Any]) -> Any:
             question = request.get("question")
             if not isinstance(question, str) or not question.strip() or len(question) > 4000:
                 raise ValueError("A pergunta do agente deve ter entre 1 e 4.000 caracteres.")
+            if get_system_policies(connection)["emergencyStop"]:
+                raise ValueError("A parada de emergência está ativa.")
             provider_name = request.get("provider", "ollama")
             if provider_name != "ollama":
                 raise ValueError("Na fase atual, o agente suporta somente Ollama.")
@@ -595,6 +712,23 @@ def _run_action(request: dict[str, Any]) -> Any:
                 or not 1 <= max_tool_calls <= AGENT_MAX_TOOL_CALLS
             ):
                 raise ValueError("Limite de chamadas de ferramentas inválido.")
+            allow_filesystem = request.get("allowFilesystem", False)
+            allow_filesystem_write = request.get("allowFilesystemWrite", False)
+            allow_filesystem_delete = request.get("allowFilesystemDelete", False)
+            if not all(
+                isinstance(value, bool)
+                for value in (
+                    allow_filesystem,
+                    allow_filesystem_write,
+                    allow_filesystem_delete,
+                )
+            ):
+                raise ValueError("A política de acesso ao sistema de arquivos é inválida.")
+            if (allow_filesystem_write or allow_filesystem_delete) and not allow_filesystem:
+                raise ValueError(
+                    "A escrita ou exclusão exige allowFilesystem habilitado."
+                )
+
             allowed_tools = request.get("allowedTools")
             if allowed_tools is not None:
                 if (
@@ -605,7 +739,14 @@ def _run_action(request: dict[str, Any]) -> Any:
                     raise ValueError("Lista de ferramentas do agente inválida.")
                 allowed_tools = tuple(dict.fromkeys(allowed_tools))
             else:
-                allowed_tools = ("calculadora", "data_hora", "web_search", "web_fetch")
+                default_tools = ["calculadora", "data_hora", "web_search", "web_fetch"]
+                if allow_filesystem:
+                    default_tools.append("filesystem_read")
+                if allow_filesystem_write:
+                    default_tools.append("filesystem_write")
+                if allow_filesystem_delete:
+                    default_tools.append("filesystem_delete")
+                allowed_tools = tuple(default_tools)
 
             allow_network = request.get("allowNetwork", False)
             require_confirmation = request.get("requireConfirmation", True)
@@ -613,22 +754,24 @@ def _run_action(request: dict[str, Any]) -> Any:
                 raise ValueError("A política de rede ou confirmação é inválida.")
 
             provider = OllamaAgentProvider(model=model or AGENT_MODEL)
+            allowed_permissions = ["read"]
+            if allow_filesystem_write:
+                allowed_permissions.append("write")
+            if allow_filesystem_delete:
+                allowed_permissions.append("delete")
             policy = ToolPolicy(
                 allowed_tools=allowed_tools,
-                allowed_permissions=("read",),
+                allowed_permissions=tuple(allowed_permissions),
                 max_steps=max_steps,
                 timeout_seconds=float(max_duration),
                 require_confirmation=require_confirmation,
                 allow_network=allow_network,
-                allow_filesystem=False,
+                allow_filesystem=allow_filesystem,
+                allow_filesystem_write=allow_filesystem_write,
+                allow_filesystem_delete=allow_filesystem_delete,
                 max_tool_calls=max_tool_calls,
             )
-            runner = AgentRunner(
-                TOOL_REGISTRY,
-                confirmation_handler=(lambda confirmation: require_confirmation is False)
-                if not require_confirmation
-                else None,
-            )
+            runner = AgentRunner(TOOL_REGISTRY)
             result = runner.run_persisted(
                 question.strip(),
                 provider,
@@ -936,8 +1079,20 @@ def _run_action(request: dict[str, Any]) -> Any:
             value = request.get("input", "")
             if not isinstance(name, str) or not isinstance(value, str):
                 raise ValueError("Ferramenta desconhecida ou entrada inválida.")
+            tool = next(
+                (
+                    item
+                    for item in TOOL_REGISTRY.available()
+                    if name == item.name or name in item.aliases
+                ),
+                None,
+            )
+            if tool is None:
+                raise ValueError("Ferramenta desconhecida.")
+            if tool.category not in {"calculation", "time", "web"}:
+                raise ValueError("Esta ferramenta só pode ser executada pelo modo Agente autorizado.")
             try:
-                return {"result": TOOL_REGISTRY.execute(name, value)}
+                return {"result": TOOL_REGISTRY.execute(tool.name, value)}
             except ToolError as error:
                 raise ValueError(str(error)) from error
 

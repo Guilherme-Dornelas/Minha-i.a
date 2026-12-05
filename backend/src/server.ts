@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
 import {
   HttpError,
+  optionalBoolean,
   requireInteger,
   validateDocumentUpload,
   validateImageUpload,
@@ -29,6 +30,14 @@ type GmailIntent = {
   messageId: string;
   maxResults: number;
 };
+type PendingAgentConfirmation = {
+  tool: string;
+  arguments: Record<string, unknown>;
+  allowFilesystem: boolean;
+  allowFilesystemWrite: boolean;
+  allowFilesystemDelete: boolean;
+  createdAt: number;
+};
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const OLLAMA_HOST = (process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434").replace(/\/+$/, "");
@@ -37,6 +46,7 @@ const EMBED_MODEL = process.env.GUILHERME_AI_EMBED_MODEL ?? "nomic-embed-text";
 const PORT = Number(process.env.GUILHERME_AI_PORT ?? 8000);
 const MODEL_KEEP_ALIVE = process.env.GUILHERME_AI_MODEL_KEEP_ALIVE ?? "2m";
 const MAX_MODEL_CONTEXT_TOKENS = Number(process.env.GUILHERME_AI_MAX_CONTEXT_TOKENS ?? 4096);
+const pendingAgentConfirmations = new Map<number, PendingAgentConfirmation>();
 const pythonInVenv = path.join(
   ROOT,
   ".venv",
@@ -584,6 +594,23 @@ app.post("/api/agents/run", asyncRoute(async (request, response) => {
   if (provider !== "ollama") {
     throw new HttpError("O agente Ollama é o único provedor disponível nesta fase.", 400);
   }
+  const allowFilesystem = optionalBoolean(body.allowFilesystem, "allowFilesystem", false);
+  const allowFilesystemWrite = optionalBoolean(
+    body.allowFilesystemWrite,
+    "allowFilesystemWrite",
+    false,
+  );
+  const allowFilesystemDelete = optionalBoolean(
+    body.allowFilesystemDelete,
+    "allowFilesystemDelete",
+    false,
+  );
+  if ((allowFilesystemWrite || allowFilesystemDelete) && !allowFilesystem) {
+    throw new HttpError(
+      "A escrita ou exclusão exige allowFilesystem habilitado.",
+      400,
+    );
+  }
   const allowNetwork = body.allowNetwork === true;
   const requireConfirmation = body.requireConfirmation !== false;
 
@@ -601,6 +628,11 @@ app.post("/api/agents/run", asyncRoute(async (request, response) => {
       status: string;
       error: string;
       steps: Array<{ step: number; action: string; tool: string; summary: string; confirmed: boolean | null }>;
+      pendingConfirmation?: {
+        action: string;
+        tool: string;
+        arguments: Record<string, unknown>;
+      };
     }>({
       action: "agent_run",
       question,
@@ -613,17 +645,42 @@ app.post("/api/agents/run", asyncRoute(async (request, response) => {
       timeoutSeconds: typeof body.timeoutSeconds === "number" ? body.timeoutSeconds : undefined,
       allowNetwork,
       requireConfirmation,
+      allowFilesystem,
+      allowFilesystemWrite,
+      allowFilesystemDelete,
     });
     for (const step of result.steps) {
       response.write(`event: step\ndata: ${JSON.stringify(step)}\n\n`);
     }
     if (result.status === "waiting_confirmation") {
+      const pendingConfirmation = result.pendingConfirmation;
+      if (
+        pendingConfirmation
+        && ["filesystem_read", "filesystem_write", "filesystem_delete"].includes(pendingConfirmation.tool)
+      ) {
+        const expiration = Date.now() - 5 * 60 * 1000;
+        for (const [pendingId, pendingAction] of pendingAgentConfirmations) {
+          if (pendingAction.createdAt < expiration) pendingAgentConfirmations.delete(pendingId);
+        }
+        pendingAgentConfirmations.set(result.sessionId, {
+          tool: pendingConfirmation.tool,
+          arguments: pendingConfirmation.arguments,
+          allowFilesystem,
+          allowFilesystemWrite,
+          allowFilesystemDelete,
+          createdAt: Date.now(),
+        });
+      }
       response.write(`event: confirmation_required\ndata: ${JSON.stringify({
         sessionId: result.sessionId,
         message: "Uma ação sensível requer confirmação.",
+        tool: pendingConfirmation?.tool,
+        argumentsSummary: result.steps[result.steps.length - 1]?.summary ?? "",
       })}\n\n`);
     }
-    response.write(`event: done\ndata: ${JSON.stringify(result)}\n\n`);
+    const publicResult = { ...result };
+    delete publicResult.pendingConfirmation;
+    response.write(`event: done\ndata: ${JSON.stringify(publicResult)}\n\n`);
   } catch (error) {
     response.write(`event: error\ndata: ${JSON.stringify({
       error: error instanceof Error ? error.message : "Falha ao executar o agente.",
@@ -635,6 +692,7 @@ app.post("/api/agents/run", asyncRoute(async (request, response) => {
 
 app.post("/api/agents/:id/cancel", asyncRoute(async (request, response) => {
   const id = requireInteger(request.params.id, "Sessão");
+  pendingAgentConfirmations.delete(id);
   response.json(await worker({
     action: "agent_status",
     id,
@@ -655,11 +713,31 @@ app.post("/api/agents/:id/confirm", asyncRoute(async (request, response) => {
   if (session.status !== "waiting_confirmation") {
     throw new HttpError("A sessão não aguarda confirmação.", 409);
   }
-  response.json(await worker({
-    action: "agent_status",
+  if (!body.confirmed) {
+    pendingAgentConfirmations.delete(id);
+    response.json(await worker({
+      action: "agent_status",
+      id,
+      status: "cancelled",
+    }));
+    return;
+  }
+  const pending = pendingAgentConfirmations.get(id);
+  if (!pending) {
+    throw new HttpError("A ação pendente expirou ou não está mais disponível.", 409);
+  }
+  pendingAgentConfirmations.delete(id);
+  const result = await worker({
+    action: "agent_confirm_action",
     id,
-    status: body.confirmed ? "running" : "cancelled",
-  }));
+    confirmed: true,
+    tool: pending.tool,
+    arguments: pending.arguments,
+    allowFilesystem: pending.allowFilesystem,
+    allowFilesystemWrite: pending.allowFilesystemWrite,
+    allowFilesystemDelete: pending.allowFilesystemDelete,
+  });
+  response.json(result);
 }));
 
 app.post("/api/agents/:id/pause", asyncRoute(async (request, response) => {

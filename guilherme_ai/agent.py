@@ -42,6 +42,8 @@ class ToolPolicy:
     require_confirmation: bool = True
     allow_network: bool = False
     allow_filesystem: bool = False
+    allow_filesystem_write: bool = False
+    allow_filesystem_delete: bool = False
     max_tool_calls: int = 100
 
 
@@ -76,6 +78,7 @@ class AgentResult:
     status: str
     error: str = ""
     session_id: int | None = None
+    pending_confirmation: ConfirmationRequest | None = None
 
 
 _AGENT_ACTION_FORMAT = {
@@ -324,9 +327,10 @@ class AgentRunner:
         return AgentResult(
             answer=result.answer,
             steps=result.steps,
-            status=result.status,
+            status=final_status,
             error=result.error,
             session_id=int(finalized["id"]),
+            pending_confirmation=result.pending_confirmation,
         )
 
     def run(
@@ -361,6 +365,20 @@ class AgentRunner:
             }
             for tool in self.registry.available()
             if not policy.allowed_tools or tool.name in policy.allowed_tools
+            if tool.permission in policy.allowed_permissions
+            if tool.origin != "internet" or policy.allow_network
+            if not tool.category.startswith("filesystem")
+            or (
+                policy.allow_filesystem
+                and (
+                    tool.category != "filesystem_write"
+                    or policy.allow_filesystem_write
+                )
+                and (
+                    tool.category != "filesystem_delete"
+                    or policy.allow_filesystem_delete
+                )
+            )
         ]
 
         for step_number in range(1, policy.max_steps + 1):
@@ -467,12 +485,26 @@ class AgentRunner:
                     "failed",
                     "Acesso de rede bloqueado pela política.",
                 )
-            if tool.category == "filesystem" and not policy.allow_filesystem:
+            if tool.category.startswith("filesystem") and not policy.allow_filesystem:
                 return AgentResult(
                     "O acesso ao sistema de arquivos não está autorizado.",
                     tuple(steps),
                     "failed",
                     "Acesso ao sistema de arquivos bloqueado pela política.",
+                )
+            if tool.category == "filesystem_write" and not policy.allow_filesystem_write:
+                return AgentResult(
+                    "A escrita de arquivos não está autorizada.",
+                    tuple(steps),
+                    "failed",
+                    "Escrita de arquivos bloqueada pela política.",
+                )
+            if tool.category == "filesystem_delete" and not policy.allow_filesystem_delete:
+                return AgentResult(
+                    "A exclusão de arquivos não está autorizada.",
+                    tuple(steps),
+                    "failed",
+                    "Exclusão de arquivos bloqueada pela política.",
                 )
 
             try:
@@ -511,14 +543,38 @@ class AgentRunner:
                 )
 
             confirmed: bool | None = None
-            if tool.requires_confirmation or policy.require_confirmation:
+            is_filesystem_dry_run = (
+                tool.category == "filesystem_write"
+                and arguments.get("dryRun") is True
+            )
+            if not is_filesystem_dry_run and (
+                tool.requires_confirmation or policy.require_confirmation
+            ):
                 if self.confirmation_handler is None:
-                    steps.append(AgentStep(step_number, "confirmation_required", tool.name))
+                    summary_arguments = {
+                        key: (
+                            f"[conteúdo omitido; {len(value)} caracteres]"
+                            if key == "content" and isinstance(value, str)
+                            else sanitize_agent_value(value, 256)
+                        )
+                        for key, value in arguments.items()
+                    }
+                    steps.append(AgentStep(
+                        step_number,
+                        "confirmation_required",
+                        tool.name,
+                        sanitize_agent_value(summary_arguments, 1_024),
+                    ))
                     return AgentResult(
                         "Esta ação requer confirmação antes da execução.",
                         tuple(steps),
                         "confirmation_required",
                         "Confirmação necessária.",
+                        pending_confirmation=ConfirmationRequest(
+                            action=f"executar_{tool.name}",
+                            tool=tool.name,
+                            arguments=arguments,
+                        ),
                     )
                 else:
                     confirmed = self.confirmation_handler(

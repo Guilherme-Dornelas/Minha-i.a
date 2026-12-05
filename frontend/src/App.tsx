@@ -182,6 +182,9 @@ function App() {
   const [useLibrary, setUseLibrary] = useState(true);
   const [provider, setProvider] = useState<ChatProvider>("ollama");
   const [chatMode, setChatMode] = useState<ChatMode>("chat");
+  const [allowFilesystem, setAllowFilesystem] = useState(false);
+  const [allowFilesystemWrite, setAllowFilesystemWrite] = useState(false);
+  const [allowFilesystemDelete, setAllowFilesystemDelete] = useState(false);
   const [agentSessionId, setAgentSessionId] = useState<number | null>(null);
   const [agentConfirmationPending, setAgentConfirmationPending] = useState(false);
   const [allowPrivateContext, setAllowPrivateContext] = useState(false);
@@ -352,12 +355,14 @@ function App() {
   const respondAgentConfirmation = async (confirmed: boolean) => {
     if (!agentSessionId) return;
     try {
-      await api<{ status: string }>(`/api/agents/${agentSessionId}/confirm`, {
+      const result = await api<{ status: string }>(`/api/agents/${agentSessionId}/confirm`, {
         method: "POST",
         body: JSON.stringify({ confirmed }),
       });
       setAgentConfirmationPending(false);
-      setNotice(confirmed ? "Ação confirmada. Execute uma nova solicitação para continuar." : "Ação recusada.");
+      setNotice(confirmed
+        ? result.status === "completed" ? "Ação confirmada e executada." : "Ação confirmada."
+        : "Ação recusada.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível registrar a confirmação.");
     }
@@ -402,6 +407,9 @@ function App() {
           preset: "chat",
           allowNetwork: false,
           requireConfirmation: true,
+          allowFilesystem,
+          allowFilesystemWrite,
+          allowFilesystemDelete,
         }),
       });
       if (!response.ok || !response.body) {
@@ -427,16 +435,21 @@ function App() {
           status?: string;
           error?: string;
           message?: string;
+          tool?: string;
+          argumentsSummary?: string;
         };
         if (eventName === "confirmation_required") {
           setAgentSessionId(event.sessionId ?? null);
           setAgentConfirmationPending(true);
-          setNotice(event.message || "Uma ação requer confirmação.");
+          const details = [event.tool, event.argumentsSummary].filter(Boolean).join(" — ");
+          setNotice(details
+            ? `${event.message || "Uma ação requer confirmação."} ${details}`
+            : event.message || "Uma ação requer confirmação.");
         }
         if (eventName === "done") {
           completed = true;
           setAgentSessionId(event.sessionId ?? null);
-          setAgentConfirmationPending(false);
+          setAgentConfirmationPending(event.status === "waiting_confirmation");
           finalAnswer = event.answer || "";
           setMessages((current) => current.map((message) => message.id === assistantId
             ? {
@@ -1219,6 +1232,43 @@ function App() {
                     </div>
                   </div>
                 </form>
+                {chatMode === "agent" && (
+                  <div className="agent-permissions" aria-label="Permissões do agente">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={allowFilesystem}
+                        onChange={(event) => {
+                          const enabled = event.target.checked;
+                          setAllowFilesystem(enabled);
+                          if (!enabled) {
+                            setAllowFilesystemWrite(false);
+                            setAllowFilesystemDelete(false);
+                          }
+                        }}
+                      />
+                      Permitir acesso aos arquivos do projeto
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={allowFilesystemWrite}
+                        disabled={!allowFilesystem}
+                        onChange={(event) => setAllowFilesystemWrite(event.target.checked)}
+                      />
+                      Permitir escrita (exige confirmação)
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={allowFilesystemDelete}
+                        disabled={!allowFilesystem}
+                        onChange={(event) => setAllowFilesystemDelete(event.target.checked)}
+                      />
+                      Permitir mover arquivos para a lixeira (exige confirmação)
+                    </label>
+                  </div>
+                )}
                 {chatMode === "agent" && agentConfirmationPending && (
                   <div className="gemini-privacy">
                     <p role="note">Uma ferramenta sensível aguarda sua confirmação explícita.</p>

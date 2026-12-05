@@ -932,6 +932,62 @@ def list_agent_tasks(connection: sqlite3.Connection) -> list[dict[str, object]]:
     return [dict(row) for row in rows]
 
 
+def record_agent_task_run(
+    connection: sqlite3.Connection,
+    task_id: int,
+    *,
+    session_id: int | None,
+    status: str,
+    error: object = None,
+) -> dict[str, object]:
+    task_id = _valid_positive_id(task_id, "tarefa")
+    if status not in {"completed", "failed", "timeout", "cancelled", "blocked"}:
+        raise ValueError("Status da execução da tarefa inválido.")
+    if session_id is not None:
+        session_id = _valid_positive_id(session_id, "sessão")
+        if get_agent_session(connection, session_id) is None:
+            raise ValueError("Sessão do agente não encontrada.")
+    task = get_agent_task(connection, task_id)
+    if task is None:
+        raise ValueError("Tarefa não encontrada.")
+    if int(task["run_count"]) >= int(task["max_runs"]):
+        raise ValueError("Limite máximo de execuções da tarefa atingido.")
+    attempts = connection.execute(
+        "SELECT COUNT(*) AS count FROM agent_task_runs WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()["count"] + 1
+    cursor = connection.execute(
+        """
+        INSERT INTO agent_task_runs
+            (task_id, session_id, status, attempts, error_sanitized, finished_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """,
+        (
+            task_id,
+            session_id,
+            status,
+            attempts,
+            sanitize_persisted_text(error, 2_000) if error is not None else None,
+        ),
+    )
+    connection.execute(
+        """
+        UPDATE agent_tasks
+        SET run_count = run_count + 1,
+            status = CASE WHEN run_count + 1 >= max_runs THEN 'completed' ELSE status END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        (task_id,),
+    )
+    connection.commit()
+    row = connection.execute(
+        "SELECT * FROM agent_task_runs WHERE id = ?",
+        (int(cursor.lastrowid),),
+    ).fetchone()
+    return dict(row) if row else {}
+
+
 def set_agent_task_status(
     connection: sqlite3.Connection,
     task_id: int,
