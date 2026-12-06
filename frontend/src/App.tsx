@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  Activity,
+  Mic,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -964,6 +964,7 @@ function App() {
           {!collapsed && <kbd>⌘ K</kbd>}
         </button>
 
+        {!collapsed && <div className="sidebar-section-heading"><span>ASSISTENTE</span></div>}
         <div className="nav-list">
           {navigation.map(({ id, label, icon: Icon }) => (
             <button key={id} className={`nav-item ${page === id ? "active" : ""}`} onClick={() => navigate(id)} title={label}>
@@ -977,9 +978,7 @@ function App() {
 
         {!collapsed && (
           <>
-            <div className="sidebar-section-heading"><span>SEU ESPAÇO</span><MoreHorizontal size={15} /></div>
-            <button className="nav-item muted-nav" onClick={() => navigate("tools")}><FolderOpen size={17} /><span>Projetos</span><span className="soon-dot" /></button>
-            <div className="history-heading"><History size={14} /><span>Recentes</span></div>
+            <div className="sidebar-section-heading history-section-heading"><span>CONVERSAS RECENTES</span><MoreHorizontal size={15} /></div>
             <div className="conversation-list">
               {conversations.map((item) => (
                 <button key={item.id} className={`conversation-item ${conversationId === item.id ? "selected" : ""}`} onClick={() => void selectConversation(item.id)}>
@@ -987,11 +986,13 @@ function App() {
                   {!item.is_default && <span className="conversation-delete" onClick={(event) => void deleteConversation(event, item)} role="button" aria-label="Excluir conversa"><X size={13} /></span>}
                 </button>
               ))}
+              {conversations.length === 0 && <div className="conversation-empty">Suas conversas aparecem aqui</div>}
             </div>
           </>
         )}
 
         <div className="sidebar-bottom">
+          {!collapsed && <div className="privacy-card"><ShieldCheck size={17} /><span><strong>Privacidade em primeiro lugar</strong><small>Ollama local é o padrão</small></span></div>}
           <button className="nav-item" onClick={() => navigate("settings")} title="Configurações"><Settings size={17} /><span>{!collapsed && "Configurações"}</span></button>
           <div className="profile-row">
             <div className="avatar"><UserRound size={16} /></div>
@@ -1028,17 +1029,23 @@ function App() {
                 {messages.length === 0 ? (
                   <div className="welcome-panel">
                     <div className="welcome-orb"><Sparkles size={22} /></div>
-                    <div className="eyebrow"><span className="eyebrow-line" /> {provider === "gemini" ? "GEMINI · NUVEM" : "ASSISTENTE LOCAL"} <span className="eyebrow-line" /></div>
-                    <h1>Como posso ajudar<br /><span>hoje?</span></h1>
+                    <div className="eyebrow"><span className="eyebrow-line" /> {provider === "gemini" ? "GEMINI · NUVEM" : "SEU ASSISTENTE LOCAL"} <span className="eyebrow-line" /></div>
+                    <h1>O que vamos criar<br /><span>hoje?</span></h1>
                     <p>{provider === "gemini"
                       ? "Esta conversa será processada pelo Gemini na nuvem. Contexto privado só será compartilhado com sua autorização."
-                      : "Converse com sua assistente local ou consulte seus documentos com privacidade."}</p>
+                      : "Um espaço para pensar, pesquisar e produzir — com seus arquivos e seu modelo local."}</p>
                     <div className="suggestion-grid">
-                      <button onClick={() => void sendMessage("Explique em palavras simples como funciona a busca em documentos nesta assistente.")}>
-                        <BookOpen size={17} /><span><b>Entender meus documentos</b><small>Faça perguntas sobre a biblioteca</small></span><ArrowUp size={15} />
+                      <button onClick={() => navigate("library")}>
+                        <BookOpen size={18} /><span><b>Explore seus arquivos</b><small>Consulte documentos com contexto</small></span><ArrowUp size={15} />
                       </button>
                       <button onClick={() => void sendMessage("Dê três ideias úteis para organizar minhas tarefas de hoje.")}>
-                        <Sparkles size={17} /><span><b>Começar uma conversa</b><small>Peça ideias, explicações ou ajuda</small></span><ArrowUp size={15} />
+                        <Sparkles size={18} /><span><b>Organize uma ideia</b><small>Transforme pensamentos em próximos passos</small></span><ArrowUp size={15} />
+                      </button>
+                      <button onClick={() => navigate("tools")}>
+                        <FileSpreadsheet size={18} /><span><b>Analise uma planilha</b><small>Resumos locais de CSV e Excel</small></span><ArrowUp size={15} />
+                      </button>
+                      <button onClick={() => void sendMessage("Ajude-me a escrever uma mensagem clara, objetiva e natural.")}>
+                        <FileText size={18} /><span><b>Escreva com clareza</b><small>Rascunhos e revisões no seu ritmo</small></span><ArrowUp size={15} />
                       </button>
                     </div>
                   </div>
@@ -1220,7 +1227,7 @@ function App() {
                     </div>
                     <div className="composer-right">
                       <span className="model-chip"><span /> {health?.chatModel ?? "guilherme-ai"}</span>
-                      <button type="button" className="composer-icon mic-disabled" title="Voz: configuração opcional"><Activity size={17} /></button>
+                      <button type="button" className="composer-icon mic-disabled" title="Voz: configuração opcional"><Mic size={17} /></button>
                       {chatMode === "agent" && busy && (
                         <button type="button" className="composer-icon" onClick={() => void cancelAgent()} title="Parar agente">
                           <X size={17} />
