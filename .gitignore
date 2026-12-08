@@ -13,3 +13,5 @@ memory.db-shm
 memory.db-wal
 *.log
 backups/pre-modernization-*/
+/models/voices/
+/models/vosk-model-small-pt-0.3/

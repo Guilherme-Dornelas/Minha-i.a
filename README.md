@@ -53,7 +53,7 @@ Abra `http://127.0.0.1:8000`. Também é possível iniciar os servidores de dese
 - Criação de XLSX com várias abas e gráficos automáticos quando há categorias e valores numéricos; validação, fórmulas limitadas e sem sobrescrever arquivos existentes.
 - Análise estática local de projetos: inventaria manifestos e extensões e verifica sintaxe Python sem executar código ou enviá-lo ao modelo.
 - Tema escuro/claro, layout responsivo e indicador de conexão/modelos. O módulo de voz é carregado somente quando aberto.
-- Módulo independente de conversa por voz, com captura e transcrição Vosk locais, seleção de vozes instaladas, síntese pyttsx3 e visualizador reativo.
+- Módulo independente de conversa por voz, com captura e transcrição Vosk locais, síntese neural Piper Cadu quando configurada, fallback pyttsx3 e visualizador ligado ao áudio real no navegador.
 - Banco SQLite compartilhado com o aplicativo Python.
 
 ## Modo Agente e controles locais
@@ -85,8 +85,21 @@ A interface e a API são vinculadas ao loopback (`127.0.0.1`) e não foram feita
 - Pesquisa na internet usa o SearXNG local em `http://127.0.0.1:8080/search` por padrão. O JSON precisa estar habilitado no SearXNG. Configure `SEARXNG_URL` no `.env` se o endereço for diferente; não é necessária API Key. Com Ollama, a classificação estruturada ajuda a detectar quando a pergunta requer dados atuais e pode gerar consultas relacionadas; com Gemini, a ativação segue pistas determinísticas como atualidade, datas relativas, URLs e pedidos explícitos. As consultas podem rodar em paralelo e resultados repetidos são removidos. A pesquisa combina até 10 resultados. Para notícias, fatos atuais e URLs fornecidas pelo usuário, a aplicação abre até três páginas de domínios distintos para conferir o conteúdo. Cada pesquisa e leitura tem limite de tempo de 8 segundos; a leitura aceita até 1 MB e envia no máximo 12 mil caracteres. As fontes retornam como links verificáveis. Os resultados podem estar incompletos; confira as fontes.
 - Para ativar o Gmail, copie as variáveis Gmail do `.env.example` para `.env`, configure um cliente OAuth do tipo aplicativo para computador/web local no Google Cloud e cadastre `http://127.0.0.1:8000/api/gmail/oauth/callback` como URI de redirecionamento. Preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GMAIL_ALLOWED_EMAIL` (a conta autorizada); gere `GMAIL_TOKEN_ENCRYPTION_KEY` com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Reinicie `npm run dev` e conecte a conta na página Gmail. A conta autorizada é comparada com a lista permitida e os tokens são protegidos com AES-256-GCM no SQLite local. O consentimento pede apenas `gmail.readonly` e `gmail.send`; pesquisar, listar, ler e compor não envia mensagens. Um envio só ocorre ao revisar a prévia e clicar em “Confirmar e enviar agora”. A autorização OAuth e o envio real dependem da configuração local e não são testados pela suíte automatizada.
 - Para usar o Gemini, configure `GEMINI_API_KEY` e `GUILHERME_AI_GEMINI_MODEL` somente no `.env` local do backend. A chave não é enviada ao frontend nem ao worker Python. Selecione “Gemini — Nuvem” no compositor: a pergunta será processada pela API Gemini. Histórico, memórias, biblioteca e conteúdo Gmail não são enviados sem marcar a autorização explícita daquela mensagem; a autorização é limpa após o envio. Ollama continua como padrão. O uso real da API pode consumir cota e não é exercitado nos testes automatizados.
-- Para habilitar a conversa por voz, instale `python -m pip install -r requirements-voice.txt` no ambiente Python e coloque o modelo Vosk `vosk-model-small-pt-0.3` em `models/vosk-model-small-pt-0.3`. O perfil “Jarvis” escolhe uma voz instalada, priorizando português e recorrendo ao inglês britânico; a voz exata depende do sistema. A captura, a transcrição e a síntese são locais. A resposta usa o provedor selecionado no chat: Ollama fica local e Gemini envia a pergunta à nuvem, sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.
+- Para habilitar a conversa por voz, instale `requirements-voice.txt` e coloque o modelo Vosk `vosk-model-small-pt-0.3` em `models/vosk-model-small-pt-0.3`. Para a voz neural Jarvis, instale também `requirements-piper.txt` e baixe `pt_BR-cadu-medium` conforme a [configuração de voz local](docs/VOZ_LOCAL.md). O perfil usa Piper quando runtime e modelo estão instalados e recorre às vozes do sistema via `pyttsx3` caso contrário. Captura, transcrição e síntese são locais. A resposta usa o provedor selecionado no chat: Ollama fica local e Gemini envia a pergunta à nuvem, sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.
+- O runtime Piper é distribuído sob GPL-3.0-or-later. O projeto não inclui pesos de voz no Git; o arquivo Cadu é baixado localmente, e a licença/proveniência do modelo deve ser mantida conforme o [guia de licenciamento do Piper](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md).
 - OCR não é executado automaticamente. Para usá-lo, instale `requirements-ocr.txt`, instale o Tesseract OCR com os idiomas português e inglês e marque a opção na biblioteca; o processamento continua local e é limitado a 100 páginas por PDF.
+
+### Configurar a voz Jarvis local
+
+Com o ambiente virtual ativado no Git Bash, instale os componentes opcionais e baixe o modelo brasileiro:
+
+```bash
+python -m pip install -r requirements-voice.txt -r requirements-piper.txt
+mkdir -p models/voices
+python -m piper_tts.download_voices pt_BR-cadu-medium --download-dir models/voices
+```
+
+O modelo tem cerca de 63 MB. Os arquivos ficam em `models/voices/`, que é ignorada pelo Git. O perfil usa uma voz brasileira masculina pré-gravada; o vídeo de referência orientou apenas características gerais como clareza, calma e registro médio-grave. Não há clonagem nem extração de voz do vídeo. Veja a [comparação dos mecanismos e o teste em CPU](docs/VOZ_LOCAL.md).
 
 ## Terminal e interface antiga
 

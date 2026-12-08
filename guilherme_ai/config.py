@@ -9,6 +9,10 @@ VOICE_MODEL_DIR = Path(os.environ.get(
     "GUILHERME_AI_VOICE_MODEL",
     PROJECT_ROOT / "models" / "vosk-model-small-pt-0.3",
 ))
+PIPER_VOICE_MODEL_PATH = Path(
+    os.environ.get("GUILHERME_AI_PIPER_MODEL")
+    or PROJECT_ROOT / "models" / "voices" / "pt_BR-cadu-medium.onnx"
+)
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 CHAT_URL = f"{OLLAMA_BASE_URL}/api/chat"

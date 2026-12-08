@@ -21,7 +21,7 @@
 | `documents.py` | Leitura TXT/PDF, OCR opcional, indexação por embeddings e busca por similaridade. |
 | `analysis.py` | Análise e criação de planilhas; inspeção estática de projetos sem executar o código analisado. |
 | `gmail.py` | Classificação de intenção, análise de mensagens e preparação de rascunhos. |
-| `voice.py` | Captura/transcrição Vosk e síntese com vozes do sistema; dependências específicas são importadas na chamada. |
+| `voice.py` | Captura/transcrição Vosk, síntese Piper PT-BR opcional e fallback pyttsx3; dependências específicas são importadas na chamada. |
 | `time_context.py` | Data/hora e interpretação de datas relativas no fuso America/Sao_Paulo. |
 
 ## Recursos da interface
@@ -32,7 +32,7 @@
 - Leitor lateral Markdown que abre respostas em abas, alterna entre documentos e fecha abas separadamente.
 - Importação e indexação TXT/PDF, OCR opcional, memórias, notas, e-mail Gmail e utilitários.
 - Criação de planilhas XLSX com várias abas; o endpoint envia `sheets` ao worker e preserva o contrato legado `columns`/`rows`.
-- Módulo de voz separado, com `VoiceStudio` carregado sob demanda no frontend.
+- Módulo de voz separado, com `VoiceStudio` carregado sob demanda; o visualizador analisa a saída do `<audio>` via `AudioContext`/`AnalyserNode`, mantendo a animação CSS como fallback.
 - Modo Agente com limites de etapas, duração e ferramentas, além de permissões e confirmações para operações sensíveis.
 
 ## Pesquisa, contexto e uso de recursos

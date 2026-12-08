@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Activity, LoaderCircle, Mic, MicOff, Radio, Volume2, VolumeX } from "lucide-react";
 
 type VoiceOption = { id: string; name: string; languages: string[] };
@@ -6,6 +6,11 @@ type VoicePhase = "idle" | "listening" | "thinking" | "preparing" | "speaking" |
 type VoicePayload = { text: string };
 type VoiceList = { voices: VoiceOption[]; jarvisVoiceId: string | null };
 type SpeechPayload = { audioBase64: string; mimeType: string; voiceId: string };
+type AudioNodes = {
+  element: HTMLAudioElement;
+  source: MediaElementAudioSourceNode;
+  analyser: AnalyserNode | null;
+};
 
 type Props = {
   busy: boolean;
@@ -30,6 +35,16 @@ function audioObjectUrl(base64: string, mimeType: string): string {
   return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 }
 
+function clearAudioVisualization(consoleElement: HTMLDivElement | null, waveElement: HTMLDivElement | null) {
+  consoleElement?.style.setProperty("--orb-scale", "1");
+  consoleElement?.style.setProperty("--ring-scale", "1");
+  consoleElement?.style.setProperty("--ring-opacity", "0.35");
+  waveElement?.querySelectorAll("i").forEach((bar) => {
+    bar.style.setProperty("--bar-scale", "0.7");
+    bar.style.setProperty("--bar-opacity", "0.55");
+  });
+}
+
 export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: Props) {
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [transcript, setTranscript] = useState("");
@@ -38,8 +53,13 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectedVoice, setSelectedVoice] = useState(() => localStorage.getItem("guilherme-ai-voice-id") || "jarvis");
   const [audioUrl, setAudioUrl] = useState("");
+  const [audioReactive, setAudioReactive] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioNodesRef = useRef<AudioNodes | null>(null);
+  const voiceConsoleRef = useRef<HTMLDivElement>(null);
+  const voiceWaveRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,8 +78,123 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
       active = false;
       audioRef.current?.pause();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      audioNodesRef.current?.source.disconnect();
+      audioNodesRef.current?.analyser?.disconnect();
+      audioNodesRef.current = null;
+      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+        void audioContextRef.current.close();
+      }
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const player = audioRef.current;
+    const context = audioContextRef.current;
+    if (!audioUrl || !player || !context) {
+      setAudioReactive(false);
+      clearAudioVisualization(voiceConsoleRef.current, voiceWaveRef.current);
+      return;
+    }
+
+    let nodes = audioNodesRef.current;
+    let createdSource: MediaElementAudioSourceNode | null = null;
+    try {
+      if (!nodes || nodes.element !== player) {
+        if (nodes) {
+          nodes.source.disconnect();
+          nodes.analyser?.disconnect();
+          audioNodesRef.current = null;
+        }
+        const source = context.createMediaElementSource(player);
+        createdSource = source;
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+        analyser.connect(context.destination);
+        source.connect(analyser);
+        nodes = { element: player, source, analyser };
+        audioNodesRef.current = nodes;
+        createdSource = null;
+      }
+    } catch {
+      setAudioReactive(false);
+      if (createdSource) {
+        audioNodesRef.current = { element: player, source: createdSource, analyser: null };
+        try { createdSource.connect(context.destination); } catch { /* Keep CSS animation as fallback. */ }
+      }
+      return;
+    }
+
+    if (!nodes?.analyser) {
+      setAudioReactive(false);
+      return;
+    }
+    setAudioReactive(true);
+    const analyser = nodes.analyser;
+    const sample = new Uint8Array(analyser.fftSize);
+    let frame = 0;
+    let disposed = false;
+    const reset = () => clearAudioVisualization(voiceConsoleRef.current, voiceWaveRef.current);
+    const renderLevel = () => {
+      if (disposed || player.paused || player.ended) {
+        frame = 0;
+        reset();
+        return;
+      }
+      analyser.getByteTimeDomainData(sample);
+      let energy = 0;
+      for (const value of sample) energy += (value - 128) ** 2;
+      const level = Math.min(1, Math.sqrt(energy / sample.length) / 38);
+      const consoleElement = voiceConsoleRef.current;
+      consoleElement?.style.setProperty("--orb-scale", (1 + level * 0.055).toFixed(3));
+      consoleElement?.style.setProperty("--ring-scale", (1 + level * 0.12).toFixed(3));
+      consoleElement?.style.setProperty("--ring-opacity", (0.22 + level * 0.55).toFixed(3));
+      const bars = voiceWaveRef.current?.querySelectorAll("i");
+      bars?.forEach((bar, index) => {
+        const variation = 0.35 + 0.65 * Math.abs(Math.sin((index + 1) * 0.68));
+        const pulse = 0.55 + 0.45 * Math.abs(Math.sin((index + 1) * 0.21 + performance.now() / 95));
+        const barLevel = level * variation * pulse;
+        bar.style.setProperty("--bar-scale", (0.55 + barLevel * 3.2).toFixed(2));
+        bar.style.setProperty("--bar-opacity", (0.35 + barLevel * 0.65).toFixed(2));
+      });
+      frame = requestAnimationFrame(renderLevel);
+    };
+    const handlePlay = () => {
+      if (context.state === "suspended") void context.resume().catch(() => undefined);
+      if (!frame) frame = requestAnimationFrame(renderLevel);
+    };
+    const handlePause = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      reset();
+    };
+
+    player.addEventListener("play", handlePlay);
+    player.addEventListener("pause", handlePause);
+    if (!player.paused) handlePlay();
+
+    return () => {
+      disposed = true;
+      player.removeEventListener("play", handlePlay);
+      player.removeEventListener("pause", handlePause);
+      if (frame) cancelAnimationFrame(frame);
+      reset();
+    };
+  }, [audioUrl]);
+
+  const activateAudioContext = () => {
+    if (typeof window === "undefined" || typeof window.AudioContext === "undefined") return;
+    try {
+      if (!audioContextRef.current || audioContextRef.current.state === "closed") {
+        audioContextRef.current = new AudioContext({ latencyHint: "interactive" });
+      }
+      if (audioContextRef.current.state === "suspended") {
+        void audioContextRef.current.resume().catch(() => undefined);
+      }
+    } catch {
+      audioContextRef.current = null;
+    }
+  };
 
   const stopSpeaking = () => {
     audioRef.current?.pause();
@@ -73,6 +208,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
       return;
     }
     if (busy || !["idle", "error"].includes(phase)) return;
+    activateAudioContext();
     setError("");
     setTranscript("");
     setAnswer("");
@@ -127,12 +263,12 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
         <div><h1 id="voice-title">Conversa por voz</h1><p>Abra o módulo quando quiser falar com a Guilherme AI.</p></div>
       </div>
 
-      <div className={`voice-console phase-${phase}`}>
+      <div ref={voiceConsoleRef} className={`voice-console phase-${phase}${audioReactive ? " audio-reactive" : ""}`}>
         <div className="voice-console-top"><span><span className="voice-live-dot" /> MÓDULO LOCAL</span><span>{phaseLabels[phase]}</span></div>
         <div className="voice-orb-wrap" aria-live="polite">
           <div className="voice-orb-rings"><span /><span /><span /></div>
           <div className="voice-orb"><div className="voice-orb-core"><Activity size={28} /></div></div>
-          <div className="voice-wave" aria-hidden="true">{Array.from({ length: 27 }, (_, index) => <i key={index} style={{ "--bar": index } as CSSProperties} />)}</div>
+          <div ref={voiceWaveRef} className="voice-wave" aria-hidden="true">{Array.from({ length: 27 }, (_, index) => <i key={index} style={{ "--bar": index } as CSSProperties} />)}</div>
         </div>
         <div className="voice-status-line"><span className="voice-status-indicator" />{phaseLabels[phase]}</div>
         <div className="voice-controls">
@@ -147,7 +283,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
             </select>
           </label>
         </div>
-        <p className="voice-privacy-note">A captura, a transcrição com Vosk e a síntese com vozes instaladas são locais. A resposta usa o provedor selecionado; com Gemini, a pergunta vai à nuvem sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.</p>
+        <p className="voice-privacy-note">A captura e a transcrição com Vosk são locais. A síntese usa Piper Cadu quando runtime e modelo estão instalados e, caso contrário, pyttsx3. A resposta usa o provedor selecionado; com Gemini, a pergunta vai à nuvem sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.</p>
       </div>
 
       {(transcript || answer || error) && (

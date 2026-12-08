@@ -7,7 +7,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from guilherme_ai.voice import choose_jarvis_voice, synthesize_wav_base64
+from guilherme_ai.voice import PIPER_VOICE_ID, VoiceError, choose_jarvis_voice, synthesize_wav_base64
 
 
 class VoiceTests(unittest.TestCase):
@@ -98,6 +98,92 @@ class VoiceTests(unittest.TestCase):
         with patch.dict(sys.modules, {"pyttsx3": fake_module}):
             with self.assertRaisesRegex(ValueError, "não está instalada"):
                 synthesize_wav_base64("Olá", "unknown-id")
+
+    def test_piper_profile_generates_local_wav_when_model_is_installed(self):
+        test_case = self
+
+        class FakePiperVoice:
+            @classmethod
+            def load(cls, model_path):
+                test_case.assertEqual(model_path, str(model))
+                return cls()
+
+            def synthesize_wav(self, text, output, syn_config=None):
+                test_case.assertEqual(text, "Olá, senhor.")
+                test_case.assertAlmostEqual(syn_config.length_scale, 1.05)
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(22_050)
+                output.writeframes(b"\x00\x00" * 220)
+
+        class FakeSynthesisConfig:
+            def __init__(self, **settings):
+                self.__dict__.update(settings)
+
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "pt_BR-cadu-medium.onnx"
+            model.write_bytes(b"fake-model")
+            Path(f"{model}.json").write_text("{}", encoding="utf-8")
+            fake_module = types.SimpleNamespace(
+                PiperVoice=FakePiperVoice,
+                SynthesisConfig=FakeSynthesisConfig,
+            )
+            with patch.dict(sys.modules, {"piper_tts": fake_module}):
+                with patch("guilherme_ai.voice.PIPER_VOICE_MODEL_PATH", model):
+                    result = synthesize_wav_base64("Olá, senhor.", "jarvis")
+
+        audio = base64.b64decode(result["audioBase64"])
+        self.assertEqual(result["voiceId"], PIPER_VOICE_ID)
+        self.assertEqual(result["mimeType"], "audio/wav")
+        with tempfile.NamedTemporaryFile(suffix=".wav") as temporary:
+            Path(temporary.name).write_bytes(audio)
+            with wave.open(temporary.name, "rb") as decoded:
+                self.assertEqual(decoded.getframerate(), 22_050)
+
+    def test_explicit_piper_voice_requires_downloaded_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing_model = Path(directory) / "missing.onnx"
+            with patch("guilherme_ai.voice.PIPER_VOICE_MODEL_PATH", missing_model):
+                with self.assertRaisesRegex(VoiceError, "Modelo Piper não encontrado"):
+                    synthesize_wav_base64("Olá", PIPER_VOICE_ID)
+
+    def test_jarvis_profile_falls_back_to_system_voice_when_piper_runtime_is_missing(self):
+        class FakeVoice:
+            id = "pt-male"
+            name = "Daniel"
+            languages = [b"\x05pt-br"]
+
+        class FakeEngine:
+            def getProperty(self, key):
+                return [FakeVoice()] if key == "voices" else None
+
+            def setProperty(self, key, value):
+                return None
+
+            def save_to_file(self, text, filename):
+                with wave.open(filename, "wb") as output:
+                    output.setnchannels(1)
+                    output.setsampwidth(2)
+                    output.setframerate(16_000)
+                    output.writeframes(b"\x00\x00" * 160)
+
+            def runAndWait(self):
+                return None
+
+            def stop(self):
+                return None
+
+        fake_module = types.SimpleNamespace(init=FakeEngine)
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "pt_BR-cadu-medium.onnx"
+            model.write_bytes(b"fake-model")
+            Path(f"{model}.json").write_text("{}", encoding="utf-8")
+            with patch.dict(sys.modules, {"piper_tts": None, "pyttsx3": fake_module}):
+                with patch("guilherme_ai.voice.PIPER_VOICE_MODEL_PATH", model):
+                    result = synthesize_wav_base64("Olá, senhor.", "jarvis")
+
+        self.assertEqual(result["voiceId"], "pt-male")
+        self.assertEqual(result["mimeType"], "audio/wav")
 
 
 if __name__ == "__main__":
