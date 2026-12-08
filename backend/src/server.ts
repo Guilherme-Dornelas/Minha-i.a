@@ -1214,21 +1214,20 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
       question: prepared.question,
       answer,
       provider,
-    });
-    await worker({
-      action: "record_diagnostic",
-      eventType: "chat_response",
-      provider,
-      durationMs: Math.round(performance.now() - chatStartedAt),
-      success: true,
-      details: {
-        tools: [
-          ...(prepared.sources.length ? ["library"] : []),
-          ...(prepared.webSources.length ? ["web_search"] : []),
-          ...(gmailResult ? ["gmail"] : []),
-        ],
+      diagnostic: {
+        eventType: "chat_response",
+        provider,
+        durationMs: Math.round(performance.now() - chatStartedAt),
+        success: true,
+        details: {
+          tools: [
+            ...(prepared.sources.length ? ["library"] : []),
+            ...(prepared.webSources.length ? ["web_search"] : []),
+            ...(gmailResult ? ["gmail"] : []),
+          ],
+        },
       },
-    }).catch(() => undefined);
+    });
     response.write(`event: done\ndata: ${JSON.stringify({
       conversationId: prepared.conversationId,
       answer,
@@ -1401,6 +1400,7 @@ app.post("/api/spreadsheets/create", asyncRoute(async (request, response) => {
     filename: request.body.filename,
     columns: request.body.columns,
     rows: request.body.rows,
+    sheets: request.body.sheets,
   }));
 }));
 

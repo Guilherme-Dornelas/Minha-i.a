@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   Activity,
   ArrowDown,
@@ -44,7 +44,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import VoiceStudio from "./VoiceStudio";
+const VoiceStudio = lazy(() => import("./VoiceStudio"));
 
 type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
@@ -149,6 +149,7 @@ type ProjectReport = {
   contentsSentToModel: boolean;
   codeExecuted: boolean;
 };
+type DocumentTab = { id: string; title: string; content: string };
 
 const navigation: Array<{ id: Page; label: string; icon: LucideIcon }> = [
   { id: "chat", label: "Conversas", icon: MessageSquare },
@@ -172,6 +173,16 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+function documentTitle(content: string): string {
+  const heading = content.match(/^\s{0,3}#{1,2}\s+(.+)$/m)?.[1];
+  const firstLine = content.split("\n").find((line) => line.trim()) ?? "";
+  const title = (heading ?? firstLine)
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[`*_#]/g, "")
+    .trim();
+  return title.slice(0, 36) || "Resposta da IA";
+}
+
 function App() {
   const [page, setPage] = useState<Page>("chat");
   const [collapsed, setCollapsed] = useState(false);
@@ -181,6 +192,8 @@ function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [documentTabs, setDocumentTabs] = useState<DocumentTab[]>([]);
+  const [activeDocumentTabId, setActiveDocumentTabId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [useLibrary, setUseLibrary] = useState(true);
   const [provider, setProvider] = useState<ChatProvider>("ollama");
@@ -243,6 +256,40 @@ function App() {
   const imageInput = useRef<HTMLInputElement>(null);
   const messageEnd = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+
+  const activeDocumentTab = documentTabs.find((tab) => tab.id === activeDocumentTabId) ?? null;
+  const openDocumentTab = (message: Message) => {
+    const id = String(message.id);
+    const tab = { id, title: documentTitle(message.content), content: message.content };
+    setDocumentTabs((current) => current.some((item) => item.id === id)
+      ? current.map((item) => item.id === id ? tab : item)
+      : [...current, tab]);
+    setActiveDocumentTabId(id);
+  };
+  const closeDocumentTab = (id: string) => {
+    const remaining = documentTabs.filter((tab) => tab.id !== id);
+    setDocumentTabs(remaining);
+    if (activeDocumentTabId === id) {
+      setActiveDocumentTabId(remaining[remaining.length - 1]?.id ?? null);
+    }
+  };
+  const closeDocumentTabs = () => {
+    setDocumentTabs([]);
+    setActiveDocumentTabId(null);
+  };
+  const handleDocumentTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const currentIndex = documentTabs.findIndex((tab) => tab.id === activeDocumentTabId);
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % documentTabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + documentTabs.length) % documentTabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = documentTabs.length - 1;
+    else return;
+    event.preventDefault();
+    const nextTab = documentTabs[nextIndex];
+    setActiveDocumentTabId(nextTab.id);
+    requestAnimationFrame(() => document.getElementById(`document-tab-${nextTab.id}`)?.focus());
+  };
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1039,7 +1086,8 @@ function App() {
 
           {page === "chat" && (
             <>
-              <div className={`conversation-view ${messages.length ? "has-messages" : "empty-conversation"}`}>
+              <div className={`conversation-view ${messages.length ? "has-messages" : "empty-conversation"} ${activeDocumentTab ? "with-document-reader" : ""}`}>
+                <div className={`conversation-main ${messages.length ? "" : "empty-main"}`}>
                 {messages.length === 0 ? (
                   <div className="welcome-panel">
                     <div className="welcome-orb"><Sparkles size={22} /></div>
@@ -1083,6 +1131,7 @@ function App() {
                           {message.role === "assistant" && message.content && (
                             <div className="message-actions">
                               <button onClick={() => void copyText(message.content)} title="Copiar resposta"><Copy size={14} /></button>
+                              {!message.loading && <button onClick={() => openDocumentTab(message)} title="Abrir como documento" aria-label="Abrir resposta como documento"><FileText size={14} /></button>}
                               {message.sources && message.sources.length > 0 && <span>{message.sources.length} fonte(s)</span>}
                             </div>
                           )}
@@ -1163,6 +1212,31 @@ function App() {
                     ))}
                     <div ref={messageEnd} />
                   </div>
+                )}
+                </div>
+                {activeDocumentTab && (
+                  <aside className="document-reader-panel" aria-label="Leitor de documentos">
+                    <div className="document-reader-header">
+                      <div className="document-reader-heading">
+                        <FileText size={16} />
+                        <div><strong>Leitura</strong><small>{activeDocumentTab.title}</small></div>
+                      </div>
+                      <button className="icon-button" onClick={closeDocumentTabs} aria-label="Fechar painel de leitura" title="Fechar painel"><X size={16} /></button>
+                    </div>
+                    <div className="document-tab-list" role="tablist" aria-label="Documentos abertos">
+                      {documentTabs.map((tab) => (
+                        <div className={`document-tab ${tab.id === activeDocumentTab.id ? "active" : ""}`} key={tab.id} role="presentation">
+                          <button id={`document-tab-${tab.id}`} role="tab" aria-selected={tab.id === activeDocumentTab.id} aria-controls="document-reader-panel" tabIndex={tab.id === activeDocumentTab.id ? 0 : -1} onKeyDown={handleDocumentTabKeyDown} onClick={() => setActiveDocumentTabId(tab.id)} title={tab.title}>{tab.title}</button>
+                          <button className="document-tab-close" onClick={() => closeDocumentTab(tab.id)} aria-label={`Fechar ${tab.title}`} title="Fechar aba"><X size={12} /></button>
+                        </div>
+                      ))}
+                    </div>
+                    <div id="document-reader-panel" role="tabpanel" aria-labelledby={`document-tab-${activeDocumentTab.id}`} className="document-reader-body" tabIndex={0}>
+                      <div className="markdown-body document-reader-markdown">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{activeDocumentTab.content}</ReactMarkdown>
+                      </div>
+                    </div>
+                  </aside>
                 )}
               </div>
 
@@ -1316,22 +1390,24 @@ function App() {
           )}
 
           {page === "voice" && (
-            <VoiceStudio
-              busy={busy}
-              onListen={() => api<{ text: string }>("/api/voice/listen", {
-                method: "POST",
-                body: JSON.stringify({ durationSeconds: 7 }),
-              })}
-              onReply={(question) => sendMessage(question, undefined, {
-                forceChat: true,
-                includePrivateContext: false,
-                includeAttachments: false,
-              })}
-              onSynthesize={(text, voiceId) => api<{ audioBase64: string; mimeType: string; voiceId: string }>("/api/voice/synthesize", {
-                method: "POST",
-                body: JSON.stringify({ text, voiceId }),
-              })}
-            />
+            <Suspense fallback={<div className="voice-loading">Carregando módulo de voz...</div>}>
+              <VoiceStudio
+                busy={busy}
+                onListen={() => api<{ text: string }>("/api/voice/listen", {
+                  method: "POST",
+                  body: JSON.stringify({ durationSeconds: 7 }),
+                })}
+                onReply={(question) => sendMessage(question, undefined, {
+                  forceChat: true,
+                  includePrivateContext: false,
+                  includeAttachments: false,
+                })}
+                onSynthesize={(text, voiceId) => api<{ audioBase64: string; mimeType: string; voiceId: string }>("/api/voice/synthesize", {
+                  method: "POST",
+                  body: JSON.stringify({ text, voiceId }),
+                })}
+              />
+            </Suspense>
           )}
 
           {page === "library" && (

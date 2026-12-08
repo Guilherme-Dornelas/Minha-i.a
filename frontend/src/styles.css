@@ -151,6 +151,26 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .message-actions button { display: grid; place-items: center; width: 25px; height: 24px; color: var(--faint); border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
 .message-actions button:hover { color: var(--text); background: var(--surface-raised); }
 .message-actions span { color: var(--faint); font-size: 9px; }
+.conversation-view.with-document-reader { display: flex; overflow: hidden; padding: 0; }
+.conversation-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-color: var(--border) transparent; }
+.conversation-main.empty-main { display: grid; place-items: center; padding: 35px 24px 10px; }
+.document-reader-panel { display: flex; flex: 0 0 min(42%, 430px); min-width: 260px; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface-soft); }
+.document-reader-header { display: flex; min-height: 54px; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
+.document-reader-heading { display: flex; min-width: 0; align-items: center; gap: 9px; color: var(--accent); }
+.document-reader-heading > div { display: grid; min-width: 0; gap: 2px; }
+.document-reader-heading strong { color: var(--text); font-size: 11px; font-weight: 600; }
+.document-reader-heading small { max-width: 290px; overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.document-tab-list { display: flex; flex: 0 0 auto; gap: 5px; overflow-x: auto; padding: 8px 9px 0; border-bottom: 1px solid var(--border-soft); scrollbar-width: thin; }
+.document-tab { display: flex; max-width: 190px; min-width: 0; align-items: center; gap: 2px; border: 1px solid transparent; border-bottom: 0; border-radius: 7px 7px 0 0; color: var(--muted); background: transparent; }
+.document-tab.active { color: var(--text); border-color: var(--border); background: var(--surface); }
+.document-tab > button:first-child { min-width: 0; overflow: hidden; padding: 7px 4px 7px 9px; border: 0; color: inherit; background: transparent; cursor: pointer; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.document-tab-close { display: grid; width: 23px; height: 26px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 5px; color: var(--faint); background: transparent; cursor: pointer; }
+.document-tab-close:hover { color: var(--text); background: var(--surface-raised); }
+.document-reader-body { flex: 1; min-height: 0; overflow: auto; padding: 23px 20px; }
+.document-reader-markdown { width: min(680px, 100%); margin: 0 auto; }
+.document-reader-markdown h1 { font-size: 24px; }
+.document-reader-markdown h2 { margin-top: 26px; }
+.voice-loading { display: grid; min-height: 240px; place-items: center; color: var(--muted); font-size: 12px; }
 .thinking { display: flex; align-items: center; gap: 4px; height: 24px; }
 .thinking span { width: 5px; height: 5px; border-radius: 50%; background: #9dbcf4; animation: pulse 1s infinite ease-in-out; }
 .thinking span:nth-child(2) { animation-delay: .15s; }
@@ -328,6 +348,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .sidebar-collapsed .sidebar { flex-basis: 62px; }
   .topbar { padding-inline: 17px; }
   .message-list { padding-inline: 22px; }
+  .conversation-view.with-document-reader { flex-direction: column; }
+  .conversation-view.with-document-reader .conversation-main { min-height: 145px; }
+  .document-reader-panel { flex: 0 0 44%; min-width: 0; border-top: 1px solid var(--border); border-left: 0; }
 }
 @media (max-width: 620px) {
   .app-shell { min-height: 480px; }
@@ -336,6 +359,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .mobile-backdrop { position: fixed; inset: 0; z-index: 19; display: block; border: 0; background: rgba(0, 0, 0, .48); }
   .mobile-menu { display: inline-grid; margin-left: -7px; }
   .sidebar-toggle { display: none; }
+  .conversation-main.empty-main { padding: 20px 14px 8px; }
+  .document-reader-header { min-height: 46px; padding: 6px 10px; }
+  .document-tab-list { padding: 6px 7px 0; }
+  .document-reader-body { padding: 15px 13px; }
+  .document-reader-markdown { font-size: 12px; }
   .topbar { height: 51px; flex-basis: 51px; padding-inline: 12px; }
   .topbar-title { font-size: 12px; }
   .topbar-status { gap: 5px; font-size: 9px; }

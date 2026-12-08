@@ -5,7 +5,7 @@ import math
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import requests
 
@@ -372,7 +372,7 @@ def cosine_similarity(vector_a: list[float], vector_b: list[float]) -> float:
 
 def rank_chunks(
     query_embedding: list[float],
-    rows: list[sqlite3.Row] | list[dict[str, Any]],
+    rows: Iterable[sqlite3.Row] | Iterable[dict[str, Any]],
     top_k: int = TOP_K,
     minimum_score: float = MIN_SIMILARITY,
 ) -> list[dict[str, Any]]:
@@ -423,8 +423,14 @@ def search_library(
 ) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT id, fonte, conteudo, embedding FROM conhecimentos"
-    ).fetchall()
-    if not rows:
+    )
+    first_row = rows.fetchone()
+    if first_row is None:
         return []
     query_embedding = generate_embeddings([query])[0]
-    return rank_chunks(query_embedding, rows, top_k, minimum_score)
+
+    def remaining_rows() -> Iterable[sqlite3.Row]:
+        yield first_row
+        yield from rows
+
+    return rank_chunks(query_embedding, remaining_rows(), top_k, minimum_score)

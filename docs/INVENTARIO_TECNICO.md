@@ -1,119 +1,71 @@
-# Inventário técnico do projeto atual
+# Inventário técnico da Guilherme AI
 
-## Estrutura principal
+## Componentes
 
-- Interface moderna: React 18, React DOM 18 e Vite 6 em `frontend/`.
-- API moderna: Express 5/TypeScript/Node em `backend/src/`.
-- Núcleo Python: pacote `guilherme_ai/`.
-- Terminais legados: `app.py`, `web_app.py` e arquivos `main_v*.py`.
-- Persistencia: SQLite em `memory.db`.
-- Biblioteca local: pasta `biblioteca/`.
-- Modelos externos locais: Ollama em `127.0.0.1:11434`.
-- Pesquisa: SearXNG em `127.0.0.1:8080/search`.
-
-## Tecnologias
-
-### Python
-
-- requests: HTTP local e web;
-- pypdf: leitura de PDF;
-- pandas/openpyxl: planilhas;
-- streamlit: interface legada;
-- sqlite3: persistencia;
-- recursos opcionais em manifests separados:
-  - OCR: Pillow, pypdfium2, pytesseract;
-  - voz: pyttsx3, vosk, sounddevice.
-
-### Node/TypeScript
-
-- Express: API HTTP;
-- dotenv: configuração local;
-- React/Vite: frontend moderno;
-- `tsx` e Node test runner: testes;
-- TypeScript compiler: build da API.
+- `frontend/`: React 18, TypeScript e Vite; interface do chat, leitor de documentos, biblioteca, ferramentas, voz e configurações.
+- `backend/`: API Express 5 com TypeScript/Node; valida entradas, encaminha solicitações, faz streaming e chama o worker Python.
+- `guilherme_ai/`: núcleo Python; assistente, pesquisa web, documentos, banco SQLite, ferramentas, voz e análise de planilhas/projetos.
+- `memory.db`: banco SQLite local compartilhado pelos fluxos legados e modernos.
+- `biblioteca/`: arquivos TXT/PDF disponíveis para indexação local.
+- Ollama: provedor local de chat e embeddings. SearXNG: serviço local de descoberta web.
+- `app.py` e `web_app.py`: interfaces legadas por terminal e Streamlit.
 
 ## Módulos Python
 
-| Módulo | Função atual | Observações |
-|---|---|---|
-| `assistant.py` | conversa, memória, recuperação e classificação web | usa Ollama sob demanda |
-| `tools.py` | calculadora, data/hora, pesquisa e fetch seguro | possui registry local |
-| `web_worker.py` | bridge JSON entre Node e Python | contém algumas operações duplicadas |
-| `database.py` | SQLite e migração de conversas | banco compartilhado |
-| `documents.py` | TXT/PDF, embeddings e busca na biblioteca | OCR opcional |
-| `gmail.py` | classificação e parsing Gmail | envio confirmado na API Node |
-| `analysis.py` | planilhas e análise estática de projetos | não executa código |
-| `voice.py` | fala e reconhecimento locais opcionais | dependências separadas |
-| `time_context.py` | datas locais São Paulo | usado em decisões web/Gmail |
+| Módulo | Responsabilidade |
+|---|---|
+| `assistant.py` | Classificação da intenção web, busca de resultados, abertura seletiva de páginas, prompt e chat legado. |
+| `tools.py` | Calculadora segura, pesquisa SearXNG, extração HTTP(S) com proteção SSRF e registro de ferramentas do agente. |
+| `web_worker.py` | Bridge JSON do backend Node para ações do pacote Python, incluindo chat, histórico, memória, Gmail, documentos e planilhas. |
+| `database.py` | Conexão, migrações, persistência do histórico, limites de contexto, memória e dados de agentes. |
+| `documents.py` | Leitura TXT/PDF, OCR opcional, indexação por embeddings e busca por similaridade. |
+| `analysis.py` | Análise e criação de planilhas; inspeção estática de projetos sem executar o código analisado. |
+| `gmail.py` | Classificação de intenção, análise de mensagens e preparação de rascunhos. |
+| `voice.py` | Captura/transcrição Vosk e síntese com vozes do sistema; dependências específicas são importadas na chamada. |
+| `time_context.py` | Data/hora e interpretação de datas relativas no fuso America/Sao_Paulo. |
 
-## Módulos Node
+## Recursos da interface
 
-- `server.ts`: API, worker, streaming, upload e painéis existentes.
-- `gmail.ts`: OAuth, scopes, allowlist, criptografia e confirmações Gmail.
-- `validation.ts`: validação de uploads e parâmetros HTTP.
+- Chat em streaming com histórico por conversa, provedor Ollama local ou Gemini opcional.
+- Pesquisa web automática no SearXNG com consultas relacionadas paralelas, deduplicação e links para fontes.
+- Busca semântica opcional na biblioteca com fontes e similaridade.
+- Leitor lateral Markdown que abre respostas em abas, alterna entre documentos e fecha abas separadamente.
+- Importação e indexação TXT/PDF, OCR opcional, memórias, notas, e-mail Gmail e utilitários.
+- Criação de planilhas XLSX com várias abas; o endpoint envia `sheets` ao worker e preserva o contrato legado `columns`/`rows`.
+- Módulo de voz separado, com `VoiceStudio` carregado sob demanda no frontend.
+- Modo Agente com limites de etapas, duração e ferramentas, além de permissões e confirmações para operações sensíveis.
 
-## Funcionalidades existentes
+## Pesquisa, contexto e uso de recursos
 
-- conversa por streaming com Ollama;
-- histórico separado por conversa;
-- memória pessoal;
-- notas;
-- biblioteca TXT/PDF com busca semântica;
-- OCR PDF opt-in;
-- pesquisa SearXNG local;
-- leitura segura de páginas com proteção contra SSRF;
-- Gmail leitura/composição/envio confirmado;
-- análise/geração de XLSX;
-- análise estática de projetos;
-- tema claro/escuro;
-- terminal legado e voz opcional.
+O SearXNG local é consultado quando o classificador estruturado ou sinais explícitos identificam necessidade de informação atual. Até três consultas distintas podem rodar em paralelo. Os resultados são deduplicados e limitados a dez. Para notícias, fatos atuais e URLs enviadas na pergunta, são abertas até três páginas de hosts diferentes. Busca e leitura têm timeout de oito segundos; a extração limita páginas a 1 MB e 12.000 caracteres antes de selecionar evidências para o modelo.
 
-## Banco de dados
+O contexto do Ollama é de 4.096 tokens por padrão e pode ser ajustado por `GUILHERME_AI_MAX_CONTEXT_TOKENS`. A classificação usa 2.048 tokens por padrão e pode ser ajustada por `GUILHERME_AI_MAX_CLASSIFIER_CONTEXT_TOKENS`. A aplicação inclui até seis mensagens anteriores, limitadas a 1.600 caracteres no total por padrão (`GUILHERME_AI_MAX_HISTORY_CHARS`). O prompt também aplica limites separados a memórias, trechos documentais, resultados web e páginas abertas.
 
-Tabelas legadas e novas já usam `memory.db`:
+A busca da biblioteca percorre as linhas SQLite incrementalmente e calcula similaridade por embedding. Ela não mantém um índice vetorial externo. O tempo de consulta continua crescendo com a quantidade de trechos, e os candidatos relevantes são ordenados em memória.
 
-- `mensagens`;
-- `memorias`;
-- `conhecimentos`;
-- `documentos`;
-- `notas`;
-- `conversations`;
-- `conversation_messages`;
-- `gmail_credentials`.
+O worker Python usa processos curtos por ação para não manter serviço ocioso. Uma resposta de chat sem Gmail usa uma chamada para preparação e outra para salvar resposta e diagnóstico de sucesso. Fluxos com Gmail podem iniciar workers adicionais. Voz, OCR e Gemini continuam opcionais.
 
-O projeto nao possui banco separado para o frontend.
+## Persistência e segurança
 
-## Dependencias e problemas identificados
+O SQLite conserva histórico legado e moderno, conversas, mensagens, memórias, notas, documentos/chunks, diagnóstico e dados de agente. Credenciais Gmail são cifradas no banco local; a interface não recebe segredos do backend.
 
-- As dependencias Python declaradas estavam ausentes no ambiente atual; `pypdf`, pandas e openpyxl serão restauradas conforme `requirements.txt`.
-- Há dois caminhos de seleção de ferramentas: registry do CLI e despacho manual no worker.
-- O worker Python cria uma nova instância curta por ação; isso evita serviço ocioso, mas repete inicialização de utilitários.
-- A interface principal depende de Ollama/SearXNG e informa corretamente os modos desativados.
-- OAuth Gmail usa credenciais no ambiente do servidor e tokens criptografados no SQLite.
-- Nenhuma integração Google Drive/Docs/Sheets, GitHub, Gemini, Meta ou ROS 2 existe no núcleo atual.
-- Não existe ainda painel de métricas persistidas.
-- Voz, OCR e análises pesadas são opcionais, mas precisam estar ligadas a limites configuráveis e descarregamento.
+A API vincula-se ao loopback por padrão. Uploads, tipos, nomes de arquivo e identificadores são validados. A leitura web limita-se a HTTP(S) público e revalida os redirecionamentos para bloquear destinos locais. Análise de projetos não executa código. Envio Gmail exige revisão e confirmação explícita. Gemini só recebe contexto privado quando autorizado na mensagem.
 
-## Persistência e controles do agente
+## Limites conhecidos
 
-- `agent_sessions` e `agent_steps` registram execução e etapas.
-- `agent_tasks`, `agent_task_runs`, `agent_schedules`, `agent_agents` e `agent_messages` persistem tarefas, agendas e cooperação controlada.
-- `agent_permissions`, `agent_audit_events`, `installed_skills`, `skill_permissions` e `memory_items` armazenam políticas, auditoria, skills e memória longa.
-- `filesystem_operations`, `process_operations` e `gmail_operations` registram operações sensíveis.
-- Tarefas agendadas não são executadas por loop interno automático nesta etapa.
-- Skills são validadas por manifesto/checksum e permanecem desativadas até ativação explícita.
+- A qualidade das respostas depende do modelo escolhido e, no caminho local, do modelo Ollama instalado e do hardware disponível.
+- A busca web depende do SearXNG estar ativo e configurado com JSON; resultados e extrações podem estar incompletos.
+- Busca RAG calcula similaridade de cada trecho. O cursor incremental reduz a materialização inicial, mas não muda a complexidade linear da busca.
+- O leitor lateral abre respostas do chat; não é um editor persistente de arquivos.
+- A análise estática de projetos não substitui uma revisão completa de código.
+- Gemini, OAuth Gmail, captura de áudio e síntese dependem de configuração local e não são cobertos integralmente por testes automatizados.
 
-## Segurança atual
+## Testes
 
-- API vinculada ao loopback.
-- validação de origem;
-- confirmação Gmail antes do envio;
-- tokens Gmail armazenados criptografados;
-- proteção SSRF no fetch web;
-- conteúdo web/biblioteca marcado como não confiável no prompt;
-- análise de projetos sem executar código;
-- uploads com limite e validação de nome/tipo.
+```bash
+python -m unittest discover -s tests -v
+npm test
+npm run build
+```
 
-## Critérios da etapa 1
-
-Um módulo integrado deve aparecer no mesmo registro central, declarar a fonte (local/internet/integracao), indicar quando e exige confirmação e validar o resultado. Isso será aplicado progressivamente a cada nova integração.
+Consulte [a arquitetura da aplicação](ARQUITETURA_NENO.md), o [README](../README.md) e as [referências open source usadas](REFERENCIAS_OPEN_SOURCE_IA.md).

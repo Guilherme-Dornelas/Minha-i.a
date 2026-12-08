@@ -9,6 +9,7 @@ from guilherme_ai.assistant import (
     AssistantError,
     WebSearchIntent,
     classify_web_search_intent,
+    fetch_relevant_web_pages,
     search_web_intent,
 )
 from guilherme_ai.tools import ToolError, WebSearchError, web_search
@@ -199,7 +200,7 @@ class WebSearchTests(unittest.TestCase):
         first = {"title": "Um", "url": "https://example.com/1", "description": "A"}
         duplicate = {"title": "Duplicado", "url": first["url"], "description": "B"}
         second = {"title": "Dois", "url": "https://example.org/2", "description": "C"}
-        search = Mock(side_effect=[[first, duplicate], [second]])
+        search = Mock(side_effect=lambda query: [first, duplicate] if "morreu" in query else [second])
 
         results = search_web_intent(
             WebSearchIntent(
@@ -212,9 +213,28 @@ class WebSearchTests(unittest.TestCase):
 
         self.assertEqual(results, [first, second])
         self.assertEqual(
-            [call.args[0] for call in search.call_args_list],
-            ["influenciador morreu", "influenciador filha notícia"],
+            {call.args[0] for call in search.call_args_list},
+            {"influenciador morreu", "influenciador filha notícia"},
         )
+
+    def test_current_price_search_opens_a_result_page(self):
+        source = {
+            "title": "Preço atual",
+            "url": "https://example.com/preco",
+            "description": "Preço informado no resultado.",
+        }
+        page = {
+            "title": "Preço publicado",
+            "url": source["url"],
+            "publishedAt": "2026-12-08",
+            "content": "Preço verificado na página oficial.",
+        }
+        with patch("guilherme_ai.assistant.web_fetch", return_value=page) as fetch:
+            pages, errors = fetch_relevant_web_pages("Qual é o preço atual?", [source])
+
+        fetch.assert_called_once_with(source["url"])
+        self.assertEqual(pages, [page])
+        self.assertEqual(errors, [])
 
     def test_classifier_validates_and_keeps_related_queries(self):
         response = Mock()

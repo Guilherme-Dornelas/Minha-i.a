@@ -8,7 +8,6 @@ from typing import Any
 from .assistant import (
     AssistantError,
     _build_system_prompt,
-    append_web_search_tool_result,
     classify_web_search_intent,
     fetch_relevant_web_pages,
     search_web_intent,
@@ -49,6 +48,7 @@ from .database import (
     list_agent_tasks,
     list_agents,
     list_installed_skills,
+    limit_history_messages,
     list_memory_items,
     mark_agent_schedule_run,
     list_memories,
@@ -171,6 +171,34 @@ def _ensure_web_schema(connection: Any) -> None:
 
 def _serialize_rows(rows: list[Any]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
+
+
+def _diagnostic_values(request: Any) -> tuple[str, str | None, int | None, int, str | None]:
+    if not isinstance(request, dict):
+        raise ValueError("Detalhes de diagnóstico inválidos.")
+    event_type = request.get("eventType")
+    if not isinstance(event_type, str) or len(event_type) > 80:
+        raise ValueError("Evento de diagnóstico inválido.")
+    provider = request.get("provider")
+    if provider not in {None, "ollama", "gemini"}:
+        raise ValueError("Provedor de diagnóstico inválido.")
+    duration = request.get("durationMs")
+    if duration is not None and (
+        isinstance(duration, bool)
+        or not isinstance(duration, int)
+        or duration < 0
+        or duration > 86_400_000
+    ):
+        raise ValueError("Tempo de diagnóstico inválido.")
+    success = request.get("success", True)
+    if not isinstance(success, bool):
+        raise ValueError("Resultado de diagnóstico inválido.")
+    details = request.get("details")
+    if details is not None:
+        if not isinstance(details, dict):
+            raise ValueError("Detalhes de diagnóstico inválidos.")
+        details = json.dumps(details, ensure_ascii=False)[:4000]
+    return event_type, provider, duration, 1 if success else 0, details
 
 
 def _serialize_agent_result(result: Any) -> dict[str, Any]:
@@ -894,19 +922,12 @@ def _run_action(request: dict[str, Any]) -> Any:
                     search_intent.required,
                 ),
             }]
-            messages.extend(
+            history_messages = [
                 {"role": row["role"], "content": row["content"]}
                 for row in reversed(history)
-            )
+            ]
+            messages.extend(limit_history_messages(history_messages))
             messages.append({"role": "user", "content": prompt})
-            if web_sources or web_pages or fetch_errors:
-                append_web_search_tool_result(
-                    messages,
-                    (search_intent.query, *search_intent.related_queries),
-                    web_sources,
-                    web_pages,
-                    fetch_errors,
-                )
             return {
                 "conversationId": conversation_id,
                 "question": prompt,
@@ -922,37 +943,16 @@ def _run_action(request: dict[str, Any]) -> Any:
             }
 
         if action == "record_diagnostic":
-            event_type = request.get("eventType")
-            if not isinstance(event_type, str) or len(event_type) > 80:
-                raise ValueError("Evento de diagnóstico inválido.")
-            provider = request.get("provider")
-            if provider not in {None, "ollama", "gemini"}:
-                raise ValueError("Provedor de diagnóstico inválido.")
-            duration = request.get("durationMs")
-            if duration is not None and (
-                isinstance(duration, bool)
-                or not isinstance(duration, int)
-                or duration < 0
-                or duration > 86_400_000
-            ):
-                raise ValueError("Tempo de diagnóstico inválido.")
-            success = request.get("success", True)
-            if not isinstance(success, bool):
-                raise ValueError("Resultado de diagnóstico inválido.")
-            details = request.get("details")
-            if details is not None:
-                if not isinstance(details, dict):
-                    raise ValueError("Detalhes de diagnóstico inválidos.")
-                details = json.dumps(details, ensure_ascii=False)[:4000]
-            connection.execute(
-                """
-                INSERT INTO diagnostic_events
-                    (event_type, provider, duration_ms, success, details)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (event_type, provider, duration, 1 if success else 0, details),
-            )
-            connection.commit()
+            values = _diagnostic_values(request)
+            with connection:
+                connection.execute(
+                    """
+                    INSERT INTO diagnostic_events
+                        (event_type, provider, duration_ms, success, details)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    values,
+                )
             return {"recorded": True}
 
         if action == "diagnostics":
@@ -1007,6 +1007,10 @@ def _run_action(request: dict[str, Any]) -> Any:
                 raise ValueError("A resposta da conversa está incompleta.")
             if not isinstance(provider, str) or provider not in {"ollama", "gemini"}:
                 raise ValueError("O provedor da resposta é inválido.")
+            diagnostic = request.get("diagnostic")
+            diagnostic_values = (
+                _diagnostic_values(diagnostic) if diagnostic is not None else None
+            )
             with connection:
                 connection.executemany(
                     """
@@ -1033,6 +1037,15 @@ def _run_action(request: dict[str, Any]) -> Any:
                     connection.executemany(
                         "INSERT INTO mensagens (role, content) VALUES (?, ?)",
                         (("user", question), ("assistant", answer)),
+                    )
+                if diagnostic_values is not None:
+                    connection.execute(
+                        """
+                        INSERT INTO diagnostic_events
+                            (event_type, provider, duration_ms, success, details)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        diagnostic_values,
                     )
             return {"saved": True}
 

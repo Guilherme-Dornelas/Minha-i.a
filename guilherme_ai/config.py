@@ -67,6 +67,10 @@ MAX_CLASSIFIER_CONTEXT_TOKENS = _positive_environment_integer(
     "GUILHERME_AI_MAX_CLASSIFIER_CONTEXT_TOKENS",
     2048,
 )
+MAX_CONTEXT_HISTORY_CHARS = _positive_environment_integer(
+    "GUILHERME_AI_MAX_HISTORY_CHARS",
+    1600,
+)
 MAX_RESOURCE_HISTORY_ROWS = _positive_environment_integer(
     "GUILHERME_AI_MAX_RESOURCE_HISTORY_ROWS",
     1000,

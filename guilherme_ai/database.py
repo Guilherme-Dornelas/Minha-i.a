@@ -8,6 +8,7 @@ from .config import (
     DATABASE,
     KNOWLEDGE_DIR,
     MAX_CONTEXT_MEMORIES,
+    MAX_CONTEXT_HISTORY_CHARS,
     MAX_CONTEXT_MESSAGES,
     MAX_MEMORIES,
 )
@@ -369,7 +370,64 @@ def load_history(
         "SELECT role, content FROM mensagens ORDER BY id DESC LIMIT ?",
         (limit,),
     ).fetchall()
-    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+    history = [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+    return limit_history_messages(history)
+
+
+def limit_history_messages(
+    messages: list[dict[str, str]],
+    max_chars: int = MAX_CONTEXT_HISTORY_CHARS,
+) -> list[dict[str, str]]:
+    if max_chars <= 0:
+        return []
+    turns: list[list[dict[str, str]]] = []
+    for message in messages:
+        if message["role"] == "user":
+            turns.append([message])
+        elif turns:
+            turns[-1].append(message)
+
+    if not turns:
+        return []
+
+    latest_turn = turns.pop()
+    latest_size = sum(len(message["content"]) for message in latest_turn)
+    if latest_size > max_chars:
+        user_message = next((item for item in latest_turn if item["role"] == "user"), None)
+        assistant_message = next(
+            (item for item in reversed(latest_turn) if item["role"] == "assistant"),
+            None,
+        )
+        if user_message is None or assistant_message is None:
+            latest_turn = latest_turn[-1:]
+            message_budget = max_chars
+        else:
+            latest_turn = [user_message, assistant_message]
+
+        def shortened(message: dict[str, str], budget: int) -> dict[str, str]:
+            content = message["content"]
+            if len(content) <= budget:
+                return {"role": message["role"], "content": content}
+            if budget <= 0:
+                return {"role": message["role"], "content": ""}
+            return {"role": message["role"], "content": content[:budget - 1] + "…"}
+
+        if len(latest_turn) == 2 and latest_turn[0]["role"] == "user":
+            user_budget = min(len(latest_turn[0]["content"]), max(1, max_chars - 1))
+            assistant_budget = max_chars - user_budget
+            latest_turn = [shortened(latest_turn[0], user_budget), shortened(latest_turn[1], assistant_budget)]
+        else:
+            latest_turn = [shortened(latest_turn[-1], message_budget)]
+
+    selected = list(latest_turn)
+    remaining = max_chars - sum(len(message["content"]) for message in selected)
+    for turn in reversed(turns):
+        turn_size = sum(len(message["content"]) for message in turn)
+        if turn_size > remaining:
+            break
+        selected = turn + selected
+        remaining -= turn_size
+    return selected
 
 
 def clear_history(connection: sqlite3.Connection) -> int:

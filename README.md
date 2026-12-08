@@ -41,7 +41,8 @@ Abra `http://127.0.0.1:8000`. Também é possível iniciar os servidores de dese
 - Conversas com histórico separado e respostas em streaming.
 - Migração não destrutiva do histórico antigo para a conversa anterior.
 - Busca opcional na biblioteca, com fontes e similaridade exibidas.
-- Pesquisa automática de informações atuais pelo SearXNG local, com links das fontes.
+- Pesquisa automática pelo SearXNG local, com consultas relacionadas em paralelo, remoção de URLs repetidas e links das fontes.
+- Abertura de respostas da IA em um painel de leitura Markdown ao lado do chat, com várias abas independentes e fechamento individual.
 - Integração Gmail opcional: pesquisar/listar e ler mensagens, preparar rascunhos e enviar somente após prévia e confirmação explícita.
 - Provedor de conversa selecionável: Ollama local (padrão) ou Gemini Developer API via `@google/genai`; Gemini usa streaming SSE e só é iniciado quando selecionado.
 - Cada resposta registra e exibe o provedor realmente utilizado, inclusive ao reabrir o histórico; respostas antigas sem metadado aparecem como provedor não registrado.
@@ -51,7 +52,7 @@ Abra `http://127.0.0.1:8000`. Também é possível iniciar os servidores de dese
 - Resumo de CSV/XLSX (até 20 MB, 100 mil linhas por aba), com dados ausentes, duplicidades e estatísticas numéricas.
 - Criação de XLSX com várias abas e gráficos automáticos quando há categorias e valores numéricos; validação, fórmulas limitadas e sem sobrescrever arquivos existentes.
 - Análise estática local de projetos: inventaria manifestos e extensões e verifica sintaxe Python sem executar código ou enviá-lo ao modelo.
-- Tema escuro/claro, layout responsivo e indicador de conexão/modelos.
+- Tema escuro/claro, layout responsivo e indicador de conexão/modelos. O módulo de voz é carregado somente quando aberto.
 - Módulo independente de conversa por voz, com captura e transcrição Vosk locais, seleção de vozes instaladas, síntese pyttsx3 e visualizador reativo.
 - Banco SQLite compartilhado com o aplicativo Python.
 
@@ -72,13 +73,16 @@ A interface e a API são vinculadas ao loopback (`127.0.0.1`) e não foram feita
 
 - Mantém o modelo Llama 3.2 3B já instalado pelo usuário; nenhum modelo maior é baixado.
 - Usa contexto de 4.096 tokens e solicita retenção do modelo de conversa por dois minutos.
+- Limita o histórico enviado ao modelo a seis mensagens e 1.600 caracteres no total por padrão; ajuste `GUILHERME_AI_MAX_HISTORY_CHARS` se necessário.
 - Embeddings são solicitados apenas quando há documentos indexados e usam retenção curta (`30s`).
+- A recuperação RAG percorre o cursor SQLite sem `fetchall()`, calcula similaridade por linha e mantém os trechos relevantes para ordenação; consultas e abertura de páginas web relacionadas usam concorrência limitada.
+- No chat comum, a resposta e o diagnóstico de sucesso são gravados juntos. Uma resposta concluída usa dois processos curtos para preparar o contexto e persistir o resultado.
 - O comportamento final de RAM e velocidade depende da configuração do Ollama e do hardware.
 
 ## Limites e integrações pendentes
 
 - Análises de projeto oferecem inventário, recomendações heurísticas e verificação de sintaxe Python; não são revisão completa de código.
-- Pesquisa na internet usa o SearXNG local em `http://127.0.0.1:8080/search` por padrão. O JSON precisa estar habilitado no SearXNG. Configure `SEARXNG_URL` no `.env` se o endereço for diferente; não é necessária API Key. A busca automática é orientada por uma classificação estruturada local e por sinais explícitos de atualidade; o modelo também recebe a data e hora locais para interpretar referências temporais. Os resultados podem estar incompletos; confira as fontes.
+- Pesquisa na internet usa o SearXNG local em `http://127.0.0.1:8080/search` por padrão. O JSON precisa estar habilitado no SearXNG. Configure `SEARXNG_URL` no `.env` se o endereço for diferente; não é necessária API Key. Com Ollama, a classificação estruturada ajuda a detectar quando a pergunta requer dados atuais e pode gerar consultas relacionadas; com Gemini, a ativação segue pistas determinísticas como atualidade, datas relativas, URLs e pedidos explícitos. As consultas podem rodar em paralelo e resultados repetidos são removidos. A pesquisa combina até 10 resultados. Para notícias, fatos atuais e URLs fornecidas pelo usuário, a aplicação abre até três páginas de domínios distintos para conferir o conteúdo. Cada pesquisa e leitura tem limite de tempo de 8 segundos; a leitura aceita até 1 MB e envia no máximo 12 mil caracteres. As fontes retornam como links verificáveis. Os resultados podem estar incompletos; confira as fontes.
 - Para ativar o Gmail, copie as variáveis Gmail do `.env.example` para `.env`, configure um cliente OAuth do tipo aplicativo para computador/web local no Google Cloud e cadastre `http://127.0.0.1:8000/api/gmail/oauth/callback` como URI de redirecionamento. Preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GMAIL_ALLOWED_EMAIL` (a conta autorizada); gere `GMAIL_TOKEN_ENCRYPTION_KEY` com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Reinicie `npm run dev` e conecte a conta na página Gmail. A conta autorizada é comparada com a lista permitida e os tokens são protegidos com AES-256-GCM no SQLite local. O consentimento pede apenas `gmail.readonly` e `gmail.send`; pesquisar, listar, ler e compor não envia mensagens. Um envio só ocorre ao revisar a prévia e clicar em “Confirmar e enviar agora”. A autorização OAuth e o envio real dependem da configuração local e não são testados pela suíte automatizada.
 - Para usar o Gemini, configure `GEMINI_API_KEY` e `GUILHERME_AI_GEMINI_MODEL` somente no `.env` local do backend. A chave não é enviada ao frontend nem ao worker Python. Selecione “Gemini — Nuvem” no compositor: a pergunta será processada pela API Gemini. Histórico, memórias, biblioteca e conteúdo Gmail não são enviados sem marcar a autorização explícita daquela mensagem; a autorização é limpa após o envio. Ollama continua como padrão. O uso real da API pode consumir cota e não é exercitado nos testes automatizados.
 - Para habilitar a conversa por voz, instale `python -m pip install -r requirements-voice.txt` no ambiente Python e coloque o modelo Vosk `vosk-model-small-pt-0.3` em `models/vosk-model-small-pt-0.3`. O perfil “Jarvis” escolhe uma voz instalada, priorizando português e recorrendo ao inglês britânico; a voz exata depende do sistema. A captura, a transcrição e a síntese são locais. A resposta usa o provedor selecionado no chat: Ollama fica local e Gemini envia a pergunta à nuvem, sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.
@@ -94,6 +98,10 @@ Comandos do terminal: `/ajuda`, `/indexar`, `/reindexar`, `/documentos`, `/remov
 ## Dados e backup
 
 O SQLite existente (`memory.db`) e a pasta `biblioteca` são preservados localmente. O banco não é versionado; a nova interface cria tabelas próprias sem apagar as tabelas antigas. Um backup pré-modernização foi criado em `backups/pre-modernization-20261117-2251/`.
+
+## Arquitetura e referências
+
+A aplicação mantém React/TypeScript, API Express, workers Python curtos, SQLite, Ollama e SearXNG. Veja [a arquitetura e seus limites operacionais](docs/ARQUITETURA_NENO.md), [as referências open source usadas](docs/REFERENCIAS_OPEN_SOURCE_IA.md) e o [inventário técnico](docs/INVENTARIO_TECNICO.md). A pesquisa comparativa incluiu OpenJarvis, Open WebUI, Perplexica, LibreChat e AnythingLLM; as referências descrevem quais padrões foram aproveitados.
 
 ## Testes
 

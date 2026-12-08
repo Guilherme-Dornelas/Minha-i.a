@@ -526,6 +526,27 @@ class WebWorkerTests(unittest.TestCase):
             "Pergunta de teste",
         )
 
+    def test_save_chat_records_success_diagnostic_in_the_same_action(self):
+        self._run({"action": "conversations"})
+        self._run({
+            "action": "save_chat",
+            "conversationId": 1,
+            "question": "Pergunta de teste",
+            "answer": "Resposta de teste",
+            "diagnostic": {
+                "eventType": "chat_response",
+                "provider": "ollama",
+                "durationMs": 120,
+                "success": True,
+                "details": {"tools": ["web_search"]},
+            },
+        })
+
+        diagnostics = self._run({"action": "diagnostics", "limit": 10})
+        self.assertEqual(diagnostics["requests"], 1)
+        self.assertEqual(diagnostics["recent"][0]["event_type"], "chat_response")
+        self.assertEqual(diagnostics["recent"][0]["duration_ms"], 120)
+
     def test_chat_provider_is_persisted_on_its_assistant_message(self):
         self._run({"action": "conversations"})
         self._run({
@@ -680,13 +701,8 @@ class WebWorkerTests(unittest.TestCase):
         self.assertEqual(result["webSources"], [web_source])
         self.assertIn("https://example.com/current", result["messages"][0]["content"])
         self.assertIn("[W1]", result["messages"][0]["content"])
-        self.assertEqual(result["messages"][-2]["role"], "assistant")
-        self.assertEqual(
-            result["messages"][-2]["tool_calls"][0]["function"]["name"],
-            "web_search",
-        )
-        self.assertEqual(result["messages"][-1]["role"], "tool")
-        self.assertIn("Informação recente", result["messages"][-1]["content"])
+        self.assertEqual([message["role"] for message in result["messages"]], ["system", "user"])
+        self.assertEqual(result["messages"][0]["content"].count("Informação recente"), 1)
 
     def test_selected_gmail_message_id_routes_reply_without_model_guessing(self):
         self._run({"action": "conversations"})
