@@ -92,6 +92,7 @@ from .tools import (
     web_fetch,
     web_search,
 )
+from .voice import VoiceError, listen_once, list_system_voices, synthesize_wav_base64
 
 logger = logging.getLogger(__name__)
 TOOL_REGISTRY = create_registry()
@@ -216,10 +217,26 @@ def _conversation_exists(connection: Any, conversation_id: int) -> Any:
 
 
 def _run_action(request: dict[str, Any]) -> Any:
+    action = request.get("action")
+    if action == "voice_listen":
+        duration = request.get("durationSeconds", 7)
+        if isinstance(duration, bool) or not isinstance(duration, int):
+            raise ValueError("A duração da gravação deve ser um número inteiro.")
+        return {"text": listen_once(duration_seconds=duration)}
+    if action == "voice_voices":
+        return list_system_voices()
+    if action == "voice_synthesize":
+        text = request.get("text")
+        voice_id = request.get("voiceId", "jarvis")
+        if not isinstance(text, str):
+            raise ValueError("Informe o texto para sintetizar.")
+        if not isinstance(voice_id, str) or len(voice_id) > 1_024:
+            raise ValueError("Identificador da voz inválido.")
+        return synthesize_wav_base64(text, voice_id)
+
     connection = connect_database()
     try:
         _ensure_web_schema(connection)
-        action = request.get("action")
 
         if action == "gmail_parse_message":
             message = request.get("message")
@@ -1137,6 +1154,8 @@ def main() -> None:
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=True))
     except (ValueError, DocumentError) as error:
         print(json.dumps({"ok": False, "error": str(error), "status": 400}, ensure_ascii=True))
+    except VoiceError as error:
+        print(json.dumps({"ok": False, "error": str(error), "status": 503}, ensure_ascii=True))
     except WebSearchError as error:
         print(json.dumps({"ok": False, "error": str(error), "status": 503}, ensure_ascii=True))
     except WebFetchError as error:

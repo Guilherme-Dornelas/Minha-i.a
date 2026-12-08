@@ -12,6 +12,7 @@ import {
   validateDocumentUpload,
   validateImageUpload,
   validateSpreadsheetUpload,
+  validateVoiceDuration,
 } from "./validation.js";
 import { GmailService, type GmailTokenStore } from "./gmail.js";
 import { resolveChatProvider } from "./chatProvider.js";
@@ -142,6 +143,27 @@ function asyncRoute(
     void handler(request, response, next).catch(next);
   };
 }
+
+app.get("/api/voice/voices", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "voice_voices" }));
+}));
+
+app.post("/api/voice/listen", asyncRoute(async (request, response) => {
+  const durationSeconds = validateVoiceDuration(request.body?.durationSeconds ?? 7);
+  response.json(await worker({ action: "voice_listen", durationSeconds }));
+}));
+
+app.post("/api/voice/synthesize", asyncRoute(async (request, response) => {
+  const text = request.body?.text;
+  const voiceId = request.body?.voiceId ?? "jarvis";
+  if (typeof text !== "string" || !text.trim() || text.length > 8_000) {
+    throw new HttpError("O texto para síntese deve ter entre 1 e 8.000 caracteres.", 400);
+  }
+  if (typeof voiceId !== "string" || voiceId.length > 1_024) {
+    throw new HttpError("Identificador da voz inválido.", 400);
+  }
+  response.json(await worker({ action: "voice_synthesize", text, voiceId }));
+}));
 
 function escapeMarkdownLinkText(value: string): string {
   return value.replace(/[\\[\]]/g, "\\$&");

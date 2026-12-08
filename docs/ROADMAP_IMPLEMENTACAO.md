@@ -80,10 +80,11 @@ Entregas principais:
 ### 3.5 Personalidade e voz
 
 - [ ] Perfis de personalidade configuraveis.
-- [ ] Interface para escolha de voz e intensidade.
-- [ ] Captura e sintese locais opcionais já separadas.
+- [x] Interface independente para conversa por voz e escolha de vozes instaladas.
+- [ ] Controle de intensidade e ritmo da fala.
+- [x] Captura e síntese locais opcionais integradas ao módulo web.
 - [ ] Descarregar modelos de voz após uso.
-- [ ] Testes sem microfone ou dispositivo real.
+- [x] Testes de seleção e síntese sem microfone ou dispositivo real.
 
 ### 3.6 APIs autorizadas da Meta
 

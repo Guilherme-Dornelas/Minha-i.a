@@ -19,6 +19,13 @@ export function optionalBoolean(value: unknown, name: string, defaultValue: bool
   return value;
 }
 
+export function validateVoiceDuration(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 7) {
+    throw new HttpError("A duração da gravação deve estar entre 1 e 7 segundos.", 400);
+  }
+  return value;
+}
+
 export function validateImageUpload(filename: unknown, contentBase64: unknown, mimeType?: unknown) {
   if (
     typeof filename !== "string"

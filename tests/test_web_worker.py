@@ -39,6 +39,20 @@ class WebWorkerTests(unittest.TestCase):
         with patch.object(web_worker, "connect_database", side_effect=self._connect):
             return web_worker._run_action(payload)
 
+    def test_voice_actions_delegate_to_local_voice_module_without_database(self):
+        with patch.object(web_worker, "listen_once", return_value="Que horas são?") as listen:
+            self.assertEqual(self._run({"action": "voice_listen", "durationSeconds": 5}), {"text": "Que horas são?"})
+        listen.assert_called_once_with(duration_seconds=5)
+
+        voices = {"voices": [{"id": "local-pt", "name": "Voz local", "languages": ["pt-br"]}], "jarvisVoiceId": "local-pt"}
+        with patch.object(web_worker, "list_system_voices", return_value=voices):
+            self.assertEqual(self._run({"action": "voice_voices"}), voices)
+
+        speech = {"audioBase64": "UklGRg==", "mimeType": "audio/wav", "voiceId": "local-pt"}
+        with patch.object(web_worker, "synthesize_wav_base64", return_value=speech) as synthesize:
+            self.assertEqual(self._run({"action": "voice_synthesize", "text": "Olá", "voiceId": "local-pt"}), speech)
+        synthesize.assert_called_once_with("Olá", "local-pt")
+
     def test_agent_consultation_actions_return_empty_and_created_data(self):
         self.assertEqual(self._run({"action": "agent_sessions"}), [])
 

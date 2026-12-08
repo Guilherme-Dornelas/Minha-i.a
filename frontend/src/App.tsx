@@ -23,6 +23,7 @@ import {
   LogIn,
   LogOut,
   LoaderCircle,
+  Mic,
   Mail,
   Menu,
   MessageSquare,
@@ -43,8 +44,9 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import VoiceStudio from "./VoiceStudio";
 
-type Page = "chat" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
+type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
 type ChatMode = "chat" | "agent";
 type WebSource = { title: string; url: string; description: string };
@@ -150,6 +152,7 @@ type ProjectReport = {
 
 const navigation: Array<{ id: Page; label: string; icon: LucideIcon }> = [
   { id: "chat", label: "Conversas", icon: MessageSquare },
+  { id: "voice", label: "Conversa por voz", icon: Mic },
   { id: "library", label: "Biblioteca", icon: BookOpen },
   { id: "memories", label: "Memórias", icon: Hash },
   { id: "notes", label: "Notas", icon: FileText },
@@ -378,7 +381,7 @@ function App() {
     }
   };
 
-  const sendAgentMessage = async (value: string) => {
+  const sendAgentMessage = async (value: string): Promise<string | undefined> => {
     const trimmed = value.trim();
     if (!trimmed || busy || !conversationId) return;
     setError("");
@@ -475,30 +478,37 @@ function App() {
       }
       if (buffer.trim()) processEvent(buffer);
       if (!completed) throw new Error("A execução do agente terminou sem resultado.");
+      return finalAnswer || undefined;
     } catch (cause) {
       setMessages((current) => current.filter((message) => message.id !== assistantId));
       setError(cause instanceof Error ? cause.message : "Falha ao executar o agente.");
+      return undefined;
     } finally {
       setBusy(false);
     }
   };
 
-  const sendMessage = async (value: string, gmailMessageId?: string) => {
+  const sendMessage = async (
+    value: string,
+    gmailMessageId?: string,
+    options: { forceChat?: boolean; includePrivateContext?: boolean; includeAttachments?: boolean } = {},
+  ): Promise<string | undefined> => {
     const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
-    if (chatMode === "agent") {
-      await sendAgentMessage(trimmed);
-      return;
+    if (chatMode === "agent" && !options.forceChat) {
+      return sendAgentMessage(trimmed);
     }
     if (provider === "gemini" && gmailMessageId && !allowPrivateContext) {
       setError("Para usar conteúdo do Gmail com Gemini, autorize o envio de contexto privado.");
       return;
     }
-    const sharePrivateContext = provider === "ollama" || allowPrivateContext;
+    const sharePrivateContext = provider === "ollama"
+      || (options.includePrivateContext ?? allowPrivateContext);
+    const attachments = options.includeAttachments === false ? [] : imageAttachments;
     setError("");
     setNotice("");
     setQuestion("");
-    setImageAttachments([]);
+    if (options.includeAttachments !== false) setImageAttachments([]);
     setBusy(true);
     if (provider === "gemini") setAllowPrivateContext(false);
     const userMessage: Message = { id: `user-${Date.now()}`, role: "user", content: trimmed };
@@ -519,7 +529,7 @@ function App() {
           useLibrary,
           provider,
           allowPrivateContext: sharePrivateContext,
-          attachments: imageAttachments,
+          attachments,
           ...(gmailMessageId ? { gmailMessageId } : {}),
         }),
       });
@@ -533,6 +543,7 @@ function App() {
       let buffer = "";
       let eventName = "message";
       let completed = false;
+      let finalAnswer = "";
       const processEvent = (raw: string) => {
         let data = "";
         for (const line of raw.split("\n")) {
@@ -553,6 +564,7 @@ function App() {
         if (eventName === "error") throw new Error(event.error || "Falha ao gerar a resposta.");
         if (eventName === "done") {
           completed = true;
+          finalAnswer = event.answer ?? "";
           setMessages((current) => current.map((message) => message.id === assistantId
             ? {
               ...message,
@@ -586,9 +598,11 @@ function App() {
       if (buffer.trim()) processEvent(buffer);
       if (!completed) throw new Error("A conexão terminou antes da resposta ser salva.");
       await refreshConversations();
+      return finalAnswer || undefined;
     } catch (cause) {
       setMessages((current) => current.filter((message) => message.id !== assistantId));
       setError(cause instanceof Error ? cause.message : "Falha ao conversar com o modelo.");
+      return undefined;
     } finally {
       setBusy(false);
     }
@@ -940,6 +954,7 @@ function App() {
     ? conversations.find((item) => item.id === conversationId)?.title ?? "Nova conversa"
     : ({
       library: "Biblioteca",
+      voice: "Conversa por voz",
       memories: "Memórias",
       notes: "Notas",
       tools: "Ferramentas",
@@ -1298,6 +1313,25 @@ function App() {
                 </div>
               </div>
             </>
+          )}
+
+          {page === "voice" && (
+            <VoiceStudio
+              busy={busy}
+              onListen={() => api<{ text: string }>("/api/voice/listen", {
+                method: "POST",
+                body: JSON.stringify({ durationSeconds: 7 }),
+              })}
+              onReply={(question) => sendMessage(question, undefined, {
+                forceChat: true,
+                includePrivateContext: false,
+                includeAttachments: false,
+              })}
+              onSynthesize={(text, voiceId) => api<{ audioBase64: string; mimeType: string; voiceId: string }>("/api/voice/synthesize", {
+                method: "POST",
+                body: JSON.stringify({ text, voiceId }),
+              })}
+            />
           )}
 
           {page === "library" && (

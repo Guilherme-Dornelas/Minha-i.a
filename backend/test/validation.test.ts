@@ -4,6 +4,7 @@ import {
   HttpError,
   optionalBoolean,
   requireInteger,
+  validateVoiceDuration,
   validateDocumentUpload,
   validateSpreadsheetUpload,
 } from "../src/validation.js";
@@ -12,6 +13,14 @@ test("validates positive numeric route identifiers", () => {
   assert.equal(requireInteger("12", "Conversa"), 12);
   assert.throws(() => requireInteger("0", "Conversa"), HttpError);
   assert.throws(() => requireInteger("1e2", "Conversa"), HttpError);
+});
+
+test("limits voice capture duration to seven whole seconds", () => {
+  assert.equal(validateVoiceDuration(1), 1);
+  assert.equal(validateVoiceDuration(7), 7);
+  for (const value of [0, 8, 7.5, "7", null]) {
+    assert.throws(() => validateVoiceDuration(value), HttpError);
+  }
 });
 
 test("validates optional filesystem policy flags as booleans with secure defaults", () => {
