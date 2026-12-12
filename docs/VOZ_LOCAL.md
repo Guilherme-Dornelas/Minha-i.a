@@ -1,4 +1,4 @@
-# Voz local para o módulo Jarvis
+# Voz local do Neno
 
 O módulo usa Piper com a voz brasileira `pt_BR-cadu-medium` quando o runtime e o modelo estão instalados. O arquivo de voz tem cerca de 63 MB e a síntese roda localmente em CPU. Sem essa configuração, a aplicação continua usando as vozes do sistema via `pyttsx3`.[1] [2] [4]
 
