@@ -3,7 +3,7 @@ import requests
 import sqlite3
 
 # ==========================================
-# GUILHERME AI 2.0
+# NENO 2.0
 # IA LOCAL COM MEMORIA PERSISTENTE
 # ==========================================
 
@@ -149,7 +149,7 @@ def iniciar_aplicacao():
     conexao = conectar_banco()
 
     print("\n" + "=" * 45)
-    print("       GUILHERME AI - VERSAO 2.0")
+    print("       NENO - VERSAO 2.0")
     print("=" * 45)
     print("Modelo:", MODEL)
     print("Memoria: SQLite")
@@ -166,7 +166,7 @@ def iniciar_aplicacao():
 
             if pergunta.lower() == "/sair":
 
-                print("\nEncerrando Guilherme AI...")
+                print("\nEncerrando Neno...")
                 break
 
             if pergunta.lower() == "/limpar":
@@ -184,7 +184,7 @@ def iniciar_aplicacao():
             if not pergunta:
                 continue
 
-            print("\nGuilherme AI: ", end="", flush=True)
+            print("\nNeno: ", end="", flush=True)
 
             resposta = enviar_mensagem(
                 conexao,
@@ -195,7 +195,7 @@ def iniciar_aplicacao():
 
         except (KeyboardInterrupt, EOFError):
 
-            print("\n\nEncerrando Guilherme AI...")
+            print("\n\nEncerrando Neno...")
             break
 
     conexao.close()
