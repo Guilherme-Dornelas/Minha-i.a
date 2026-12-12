@@ -163,7 +163,7 @@ def _handle_command(connection: sqlite3.Connection, command: str) -> bool:
                 "Cite os marcadores de fonte fornecidos e diferencie conhecimento geral.",
                 retrieval_query=subject,
             )
-            print(f"\nGuilherme AI: {result.answer}")
+            print(f"\nNeno: {result.answer}")
             _show_sources(result.sources)
             _show_web_sources(result.web_sources)
         except (AssistantError, DocumentError, WebSearchError, requests.RequestException) as error:
@@ -214,7 +214,7 @@ def _voice_turn(connection: sqlite3.Connection) -> None:
         question = listen_once()
         print(f"Você (voz): {question}")
         result = chat(connection, question)
-        print(f"\nGuilherme AI: {result.answer}")
+        print(f"\nNeno: {result.answer}")
         _show_sources(result.sources)
         _show_web_sources(result.web_sources)
         speak(result.answer)
@@ -249,14 +249,14 @@ def run_cli() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     connection = connect_database()
     KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Guilherme AI 5.0 | chat: {MODEL} | embeddings: {EMBED_MODEL}")
+    print(f"Neno 5.0 | chat: {MODEL} | embeddings: {EMBED_MODEL}")
     print("Execução local. Digite /ajuda para ver os comandos.")
     try:
         while True:
             try:
                 prompt = input("\nVocê: ").strip()
             except (KeyboardInterrupt, EOFError):
-                print("\nEncerrando Guilherme AI.")
+                print("\nEncerrando Neno.")
                 break
             if not prompt:
                 continue
@@ -270,7 +270,7 @@ def run_cli() -> None:
                 continue
             try:
                 result = chat(connection, prompt)
-                print(f"\nGuilherme AI: {result.answer}")
+                print(f"\nNeno: {result.answer}")
                 _show_sources(result.sources)
                 _show_web_sources(result.web_sources)
             except (AssistantError, DocumentError, WebSearchError, requests.RequestException) as error:
