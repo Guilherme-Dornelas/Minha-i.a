@@ -456,7 +456,7 @@ app.get("/api/health", asyncRoute(async (_request, response) => {
     ollamaError = error instanceof Error ? error.message : "Falha ao consultar o Ollama.";
   }
   response.json({
-    app: "Guilherme AI",
+    app: "Neno",
     localOnly: true,
     ollamaConnected,
     chatModel: CHAT_MODEL,
@@ -1504,7 +1504,7 @@ app.use((error: unknown, _request: Request, response: Response, next: NextFuncti
 });
 
 app.listen(PORT, "127.0.0.1", () => {
-  console.log(`Guilherme AI API local em http://127.0.0.1:${PORT}`);
+  console.log(`Neno API local em http://127.0.0.1:${PORT}`);
 });
 
 async function shutdownMcp(): Promise<void> {
