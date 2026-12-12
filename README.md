@@ -2,7 +2,9 @@
 
 Assistente pessoal local Neno, com Ollama, Llama 3.2 3B, embeddings locais, SQLite e interface em React/TypeScript. O terminal Python e a interface Streamlit anteriores continuam disponíveis.
 
-**Identidade do produto:** o assistente se apresenta como **Neno**. Por compatibilidade, o pacote Python `guilherme_ai`, as variáveis `GUILHERME_AI_*` e o alias de modelo Ollama `guilherme-ai` mantêm seus identificadores técnicos atuais; eles não são o nome exibido ao usuário.\n\n## Requisitos
+**Identidade do produto:** o assistente se apresenta como **Neno**. Por compatibilidade, o pacote Python `guilherme_ai`, as variáveis `GUILHERME_AI_*` e o alias de modelo Ollama `guilherme-ai` mantêm seus identificadores técnicos atuais; eles não são o nome exibido ao usuário.
+
+## Requisitos
 
 - Windows 11, Node.js 20 ou superior e Python 3.10 ou superior.
 - Ollama instalado e em execução.
