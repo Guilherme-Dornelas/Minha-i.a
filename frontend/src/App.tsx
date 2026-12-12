@@ -1015,7 +1015,7 @@ function App() {
       <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-mark"><Sparkles size={18} /></div>
-          {!collapsed && <span className="brand-name">Guilherme <b>AI</b></span>}
+          {!collapsed && <span className="brand-name"><b>Neno</b></span>}
           <button className="icon-button sidebar-toggle" onClick={() => setCollapsed(!collapsed)} aria-label="Recolher menu">
             {collapsed ? <Menu size={18} /> : <ChevronDown className="rotate-side" size={17} />}
           </button>
@@ -1114,7 +1114,7 @@ function App() {
                         </div>
                         <div className="message-body">
                           <div className="message-label">
-                            {message.role === "assistant" ? "Guilherme AI" : "Você"}
+                            {message.role === "assistant" ? "Neno" : "Você"}
                             {message.role === "assistant" && message.provider === "ollama" && (
                               <span className="provider-badge ollama-provider"><Computer size={12} /> Ollama · Local</span>
                             )}
@@ -1308,7 +1308,7 @@ function App() {
                       </label>
                     </div>
                     <div className="composer-right">
-                      <span className="model-chip"><span /> {health?.chatModel ?? "guilherme-ai"}</span>
+                      <span className="model-chip"><span /> {health?.chatModel === "guilherme-ai" ? "Neno" : health?.chatModel ?? "Neno"}</span>
                       <button type="button" className="composer-icon mic-disabled" title="Voz: configuração opcional"><Activity size={17} /></button>
                       {chatMode === "agent" && busy && (
                         <button type="button" className="composer-icon" onClick={() => void cancelAgent()} title="Parar agente">
@@ -1567,7 +1567,7 @@ function App() {
               <div className="settings-card">
                 <div className="settings-row"><div><strong>Modo de execução</strong><small>Aplicação e dados neste computador</small></div><span className="setting-status"><ShieldCheck size={14} /> Local</span></div>
                 <div className="settings-row"><div><strong>Ollama</strong><small>{health?.ollamaConnected ? "Conectado em 127.0.0.1:11434" : "Não foi possível conectar ao serviço local"}</small></div><span className={`connection-pill ${health?.ollamaConnected ? "connected" : "disconnected"}`}><i />{health?.ollamaConnected ? "Conectado" : "Desconectado"}</span></div>
-                <div className="settings-row"><div><strong>Modelo de conversa</strong><small>Um único modelo de chat, contexto limitado a 4.096 tokens</small></div><code>{health?.chatModel ?? "guilherme-ai"}</code></div>
+                <div className="settings-row"><div><strong>Modelo de conversa</strong><small>Um único modelo de chat, contexto limitado a 4.096 tokens</small></div><code>{health?.chatModel === "guilherme-ai" ? "Neno" : health?.chatModel ?? "Neno"}</code></div>
                 <div className="settings-row"><div><strong>Embeddings</strong><small>Usados sob demanda quando há documentos indexados</small></div><code>{health?.embedModel ?? "nomic-embed-text"}</code></div>
                 <div className="settings-row"><div><strong>Interface</strong><small>Alternar entre tema escuro e claro</small></div><button className="subtle-button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />} Tema {theme === "dark" ? "claro" : "escuro"}</button></div>
               </div>

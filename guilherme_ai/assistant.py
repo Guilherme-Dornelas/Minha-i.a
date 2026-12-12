@@ -450,7 +450,7 @@ def _build_system_prompt(
     else:
         page_text = "Nenhuma página foi aberta."
     page_error_text = "\n".join(fetch_errors) or "Nenhuma falha ao abrir páginas foi registrada."
-    return f"""Você é a Guilherme AI, uma assistente local. Responda em português brasileiro, com clareza.
+    return f"""Você é Neno, um assistente pessoal local. Responda em português brasileiro, com clareza.
 
 DATA E HORA LOCAIS ATUAIS (referência autoritativa): {current_datetime}
 Use essa referência para interpretar datas relativas. Não diga que uma data anterior a ela é futura.

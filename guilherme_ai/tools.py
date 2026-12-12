@@ -326,7 +326,7 @@ def _request_public_page(url: str, timeout: float) -> tuple[int, dict[str, str],
             request_target,
             headers={
                 "Host": host_header,
-                "User-Agent": "GuilhermeAI/1.0 (local web reader)",
+                "User-Agent": "Neno/1.0 (local web reader)",
                 "Accept": "text/html, application/xhtml+xml, text/plain;q=0.9",
                 "Accept-Encoding": "identity",
                 "Connection": "close",
