@@ -2,7 +2,7 @@
 import requests
 
 # ==========================================
-# GUILHERME AI - VERSAO 1.0
+# NENO - VERSAO 1.0
 # Inteligencia artificial local
 # ==========================================
 
@@ -90,7 +90,7 @@ def enviar_mensagem(pergunta):
 def iniciar_aplicacao():
 
     print("\n" + "=" * 45)
-    print("          GUILHERME AI - VERSAO 1.0")
+    print("          NENO - VERSAO 1.0")
     print("=" * 45)
     print("Modelo: Llama 3.2 3B")
     print("Execucao: Local")
@@ -103,20 +103,20 @@ def iniciar_aplicacao():
             pergunta = input("\nVoce: ").strip()
 
             if pergunta.lower() == "/sair":
-                print("\nEncerrando Guilherme AI...")
+                print("\nEncerrando Neno...")
                 break
 
             if not pergunta:
                 continue
 
-            print("\nGuilherme AI: ", end="", flush=True)
+            print("\nNeno: ", end="", flush=True)
 
             resposta = enviar_mensagem(pergunta)
 
             print(resposta)
 
         except (KeyboardInterrupt, EOFError):
-            print("\n\nEncerrando Guilherme AI...")
+            print("\n\nEncerrando Neno...")
             break
 
 
