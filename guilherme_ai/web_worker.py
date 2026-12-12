@@ -887,8 +887,18 @@ def _run_action(request: dict[str, Any]) -> Any:
             else:
                 gmail_intent = classify_gmail_intent(prompt)
             search_intent = classify_web_search_intent(prompt, provider=provider)
-            web_sources = search_web_intent(search_intent, search=web_search)
-            web_pages, fetch_errors = fetch_relevant_web_pages(prompt, web_sources)
+            web_search_error = None
+            try:
+                web_sources = search_web_intent(search_intent, search=web_search)
+            except WebSearchError as error:
+                # Web search is an optional capability: a local search outage must
+                # never prevent an ordinary Ollama/Gemini chat response.
+                web_sources = []
+                web_search_error = str(error)[:500]
+            try:
+                web_pages, fetch_errors = fetch_relevant_web_pages(prompt, web_sources)
+            except WebFetchError as error:
+                web_pages, fetch_errors = [], [str(error)[:500]]
             sources = (
                 search_library(connection, prompt)
                 if use_library and include_private_context
@@ -910,17 +920,26 @@ def _run_action(request: dict[str, Any]) -> Any:
                 if include_private_context
                 else []
             )
+            system_prompt = _build_system_prompt(
+                memories,
+                sources,
+                web_sources,
+                search_intent.resolved_dates,
+                web_pages,
+                fetch_errors,
+                search_intent.required,
+            )
+            if web_search_error:
+                system_prompt += (
+                    "\\n\\nIMPORTANTE — FALHA DE PESQUISA: a pesquisa na internet não pôde ser "
+                    "executada nesta solicitação. Não afirme que pesquisou, não invente fontes "
+                    "nem apresente informações como atuais. Responda apenas com conhecimento "
+                    "disponível no modelo e informe brevemente que a pesquisa web está "
+                    "indisponível no momento."
+                )
             messages = [{
                 "role": "system",
-                "content": _build_system_prompt(
-                    memories,
-                    sources,
-                    web_sources,
-                    search_intent.resolved_dates,
-                    web_pages,
-                    fetch_errors,
-                    search_intent.required,
-                ),
+                "content": system_prompt,
             }]
             history_messages = [
                 {"role": row["role"], "content": row["content"]}
@@ -934,6 +953,7 @@ def _run_action(request: dict[str, Any]) -> Any:
                 "messages": messages,
                 "sources": sources,
                 "webSources": web_sources,
+                "webSearchError": web_search_error,
                 "gmailIntent": {
                     "action": gmail_intent.action,
                     "query": gmail_intent.query,

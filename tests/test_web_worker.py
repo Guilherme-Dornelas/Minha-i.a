@@ -679,6 +679,32 @@ class WebWorkerTests(unittest.TestCase):
         self.assertNotIn("Pergunta privada anterior", result["messages"][0]["content"])
         self.assertNotIn("Resposta privada anterior", result["messages"][0]["content"])
 
+    def test_prepare_chat_continues_when_optional_searxng_search_is_unavailable(self):
+        self._run({"action": "conversations"})
+        with patch.object(
+            web_worker,
+            "classify_web_search_intent",
+            return_value=WebSearchIntent(required=True, query="consulta atual"),
+        ), patch.object(
+            web_worker,
+            "web_search",
+            side_effect=web_worker.WebSearchError("Não foi possível conectar ao SearXNG local."),
+        ):
+            result = self._run({
+                "action": "prepare_chat",
+                "conversationId": 1,
+                "question": "Pesquise este assunto atual.",
+                "useLibrary": False,
+            })
+
+        self.assertEqual(result["webSources"], [])
+        self.assertIn("SearXNG", result["webSearchError"])
+        self.assertIn("pesquisa na internet não pôde ser executada", result["messages"][0]["content"])
+        self.assertEqual(result["messages"][-1], {
+            "role": "user",
+            "content": "Pesquise este assunto atual.",
+        })
+
     def test_prepare_chat_adds_web_results_to_context_and_returns_sources(self):
         self._run({"action": "conversations"})
         web_source = {
