@@ -6,7 +6,7 @@ Os projetos consultados apoiam uma arquitetura local modular: manter interface, 
 
 OpenJarvis separa catálogo de modelos, runtime de inferência, agentes, memória e aprendizado. Seus contratos de engine cobrem geração, streaming, listagem de modelos e health; o framework também documenta execução local e memória padrão em SQLite/FTS5. [1] [2]
 
-O fluxo Deep Research combina trechos de documentos locais com pesquisa web e referências às fontes. Para Guilherme AI, o padrão útil é guardar origem e metadados dos trechos até a resposta, sem tornar um framework multi-engine ou serviços de memória externos obrigatórios. [2] [3]
+O fluxo Deep Research combina trechos de documentos locais com pesquisa web e referências às fontes. Para Neno, o padrão útil é guardar origem e metadados dos trechos até a resposta, sem tornar um framework multi-engine ou serviços de memória externos obrigatórios. [2] [3]
 
 ## Open WebUI
 
@@ -30,9 +30,9 @@ Artifacts abre conteúdo gerado num painel lateral com prévia e editor. O RAG p
 
 AnythingLLM distingue anexar documentos para uso no contexto de uma conversa e indexá-los por RAG para reutilização; quantidade de trechos e reranking podem ser ajustados. A documentação também permite ativar ferramentas de agente por configuração ou conversa. [15] [16]
 
-A documentação identifica a inferência local como a principal origem de requisitos de recursos e o reranking como uma opção com custo adicional. Para Guilherme AI, isso favorece manter o chat local simples e reservar processamento extra para pedidos que realmente precisem dele. [17]
+A documentação identifica a inferência local como a principal origem de requisitos de recursos e o reranking como uma opção com custo adicional. Para Neno, isso favorece manter o chat local simples e reservar processamento extra para pedidos que realmente precisem dele. [17]
 
-## Decisões aplicadas ao Guilherme AI
+## Decisões aplicadas ao Neno
 
 - Preservar React, Express, worker Python, SQLite, Ollama e SearXNG, sem adicionar uma plataforma completa ou banco vetorial obrigatório.
 - Remover a duplicação de páginas web no contexto enviado ao modelo e limitar evidências para proteger a janela de contexto local.
