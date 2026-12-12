@@ -1,4 +1,4 @@
-# Inventário técnico da Guilherme AI
+# Inventário técnico do Neno
 
 ## Componentes
 
