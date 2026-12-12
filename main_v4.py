@@ -362,7 +362,7 @@ def conversar(conexao, pergunta):
         # Monta as instrucoes do modelo.
 
         sistema = f"""
-Voce e a Neno.
+Voce e Neno.
 
 Responda em portugues brasileiro.
 Seja clara, didatica e organizada.
