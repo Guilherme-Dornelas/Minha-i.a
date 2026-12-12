@@ -3,7 +3,7 @@ import requests
 import sqlite3
 
 # ==========================================
-# GUILHERME AI - VERSAO 3.0
+# NENO - VERSAO 3.0
 # MEMORIA DE LONGO PRAZO
 # ==========================================
 
@@ -288,7 +288,7 @@ def mostrar_memorias(conexao):
 def mostrar_ajuda():
 
     print("""
-    COMANDOS DA GUILHERME AI 3.0
+    COMANDOS DA NENO 3.0
 
     /lembrar texto
         Salva uma nova memoria.
@@ -319,7 +319,7 @@ def iniciar_aplicacao():
     conexao = conectar_banco()
 
     print("\n" + "=" * 45)
-    print("       GUILHERME AI - VERSAO 3.0")
+    print("       NENO - VERSAO 3.0")
     print("=" * 45)
 
     print("Modelo:", MODEL)
@@ -345,7 +345,7 @@ def iniciar_aplicacao():
             # ENCERRAR
             if comando == "/sair":
 
-                print("\nEncerrando Guilherme AI...")
+                print("\nEncerrando Neno...")
                 break
 
             # AJUDA
@@ -424,7 +424,7 @@ def iniciar_aplicacao():
             # CONVERSA NORMAL
             else:
 
-                print("\nGuilherme AI: ", end="", flush=True)
+                print("\nNeno: ", end="", flush=True)
 
                 resposta = enviar_mensagem(
                     conexao,
@@ -435,7 +435,7 @@ def iniciar_aplicacao():
 
     except (KeyboardInterrupt, EOFError):
 
-        print("\n\nEncerrando Guilherme AI...")
+        print("\n\nEncerrando Neno...")
 
     finally:
 
