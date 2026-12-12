@@ -24,7 +24,7 @@ const phaseLabels: Record<VoicePhase, string> = {
   listening: "Ouvindo você",
   thinking: "Processando sua pergunta",
   preparing: "Preparando a voz",
-  speaking: "Jarvis está falando",
+  speaking: "Neno está falando",
   error: "Não foi possível concluir",
 };
 
@@ -260,7 +260,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
     <section className="voice-studio management-page" aria-labelledby="voice-title">
       <div className="page-heading">
         <div className="page-icon blue"><Radio size={19} /></div>
-        <div><h1 id="voice-title">Conversa por voz</h1><p>Abra o módulo quando quiser falar com a Guilherme AI.</p></div>
+        <div><h1 id="voice-title">Conversa por voz</h1><p>Abra o módulo quando quiser falar com o Neno.</p></div>
       </div>
 
       <div ref={voiceConsoleRef} className={`voice-console phase-${phase}${audioReactive ? " audio-reactive" : ""}`}>
@@ -274,11 +274,11 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
         <div className="voice-controls">
           <button className="voice-main-button" onClick={() => void startTurn()} disabled={busy || active && phase !== "speaking"} aria-label={phase === "speaking" ? "Interromper resposta" : "Iniciar conversa por voz"}>
             {phase === "listening" ? <MicOff size={19} /> : phase === "speaking" ? <VolumeX size={19} /> : phase === "thinking" || phase === "preparing" ? <LoaderCircle className="spin" size={19} /> : <Mic size={19} />}
-            <span>{phase === "speaking" ? "Interromper fala" : phase === "listening" ? "Capturando voz…" : active ? "Aguarde…" : "Falar com Jarvis"}</span>
+            <span>{phase === "speaking" ? "Interromper fala" : phase === "listening" ? "Capturando voz…" : active ? "Aguarde…" : "Falar com Neno"}</span>
           </button>
           <label className="voice-select-wrap"><Volume2 size={15} /><span>Voz</span>
             <select value={selectedVoice} onChange={(event) => handleVoiceChange(event.target.value)} disabled={active} aria-label="Voz da assistente">
-              <option value="jarvis">Jarvis · perfil automático</option>
+              <option value="jarvis">Neno · perfil principal</option>
               {voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}{voice.languages.length ? ` · ${voice.languages[0]}` : ""}</option>)}
             </select>
           </label>
@@ -289,7 +289,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
       {(transcript || answer || error) && (
         <div className="voice-turn-card" aria-live="polite">
           {transcript && <div><small>VOCÊ</small><p>{transcript}</p></div>}
-          {answer && <div><small>JARVIS</small><p>{answer}</p></div>}
+          {answer && <div><small>NENO</small><p>{answer}</p></div>}
           {error && <div className="voice-error" role="alert">{error}</div>}
         </div>
       )}
