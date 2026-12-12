@@ -1,3 +1,3 @@
-"""Guilherme AI local assistant."""
+"""Neno local assistant."""
 
 __version__ = "5.0.0"
