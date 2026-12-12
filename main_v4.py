@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 # ==========================================
-# GUILHERME AI 4.0 - SISTEMA RAG
+# NENO 4.0 - SISTEMA RAG
 # ==========================================
 
 MODEL = "guilherme-ai"
@@ -362,7 +362,7 @@ def conversar(conexao, pergunta):
         # Monta as instrucoes do modelo.
 
         sistema = f"""
-Voce e a Guilherme AI.
+Voce e a Neno.
 
 Responda em portugues brasileiro.
 Seja clara, didatica e organizada.
@@ -476,7 +476,7 @@ def iniciar_aplicacao():
     KNOWLEDGE_DIR.mkdir(exist_ok=True)
 
     print("\n=============================================")
-    print("       GUILHERME AI - VERSAO 4.0")
+    print("       NENO - VERSAO 4.0")
     print("=============================================")
     print("Modelo:", MODEL)
     print("Embeddings:", EMBED_MODEL)
@@ -501,7 +501,7 @@ def iniciar_aplicacao():
 
             if comando == "/sair":
 
-                print("\nEncerrando Guilherme AI...")
+                print("\nEncerrando Neno...")
                 break
 
             elif comando == "/indexar":
@@ -514,7 +514,7 @@ def iniciar_aplicacao():
 
             else:
 
-                print("\nGuilherme AI: ", end="", flush=True)
+                print("\nNeno: ", end="", flush=True)
 
                 resposta = conversar(
                     conexao,
@@ -525,7 +525,7 @@ def iniciar_aplicacao():
 
     except (KeyboardInterrupt, EOFError):
 
-        print("\n\nEncerrando Guilherme AI...")
+        print("\n\nEncerrando Neno...")
 
     finally:
 
