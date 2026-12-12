@@ -28,12 +28,12 @@ from guilherme_ai.documents import (
 )
 
 
-st.set_page_config(page_title="Guilherme AI", page_icon="🧠", layout="wide")
+st.set_page_config(page_title="Neno", page_icon="🧠", layout="wide")
 logging.basicConfig(level=logging.WARNING)
 
 
 connection = connect_database()
-st.title("Guilherme AI")
+st.title("Neno")
 st.caption(f"Assistente local · modelo {MODEL} · embeddings {EMBED_MODEL}")
 try:
     health = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=2)
