@@ -1,4 +1,4 @@
-# Arquitetura da Guilherme AI
+# Arquitetura do Neno
 
 A aplicação preserva uma execução local com React/TypeScript, API Node/Express, workers Python curtos, SQLite, Ollama e SearXNG. O projeto não exige serviço vetorial ou plataforma de agentes adicional. Essa escolha mantém os recursos instalados sob demanda e evita processos ociosos, com o custo de inicializar um worker para cada ação.
 
