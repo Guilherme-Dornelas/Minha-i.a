@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
+from .analysis import AnalysisError, create_spreadsheet
 from .config import (
     PROJECT_ROOT,
     WEB_FETCH_MAX_BYTES,
@@ -534,6 +535,51 @@ class ToolRegistry:
 
 def create_registry() -> ToolRegistry:
     registry = ToolRegistry()
+    registry.register(Tool(
+        "criar_planilha",
+        "Cria uma planilha XLSX nova com colunas e linhas informadas.",
+        lambda value: create_spreadsheet(
+            str(value.get("filename", "")),
+            sheets=value.get("sheets"),
+            columns=value.get("columns"),
+            rows=value.get("rows"),
+        ) if isinstance(value, dict) else create_spreadsheet(str(value)),
+        aliases=("create_spreadsheet", "planilha"),
+        origin="local",
+        permission="write",
+        requires_confirmation=True,
+        category="files",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "maxLength": 150},
+                "columns": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 100},
+                    "maxItems": 50,
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {"type": "array"},
+                    "maxItems": 5000,
+                },
+                "sheets": {"type": "array", "maxItems": 20},
+            },
+            "required": ["filename"],
+            "additionalProperties": False,
+        },
+        output_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string"},
+                "sheets": {"type": "array"},
+                "charts": {"type": "integer"},
+            },
+        },
+        timeout_seconds=20.0,
+        max_output_bytes=100_000,
+        offline=True,
+    ))
     registry.register(Tool(
         "calculadora",
         "Avalia expressões aritméticas seguras.",

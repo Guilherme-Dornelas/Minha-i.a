@@ -7,6 +7,7 @@ from typing import Any
 
 from .assistant import (
     AssistantError,
+    WebSearchIntent,
     _build_system_prompt,
     classify_web_search_intent,
     fetch_relevant_web_pages,
@@ -789,6 +790,7 @@ def _run_action(request: dict[str, Any]) -> Any:
                     default_tools.append("filesystem_read")
                 if allow_filesystem_write:
                     default_tools.append("filesystem_write")
+                    default_tools.append("create_spreadsheet")
                 if allow_filesystem_delete:
                     default_tools.append("filesystem_delete")
                 allowed_tools = tuple(default_tools)
@@ -887,6 +889,13 @@ def _run_action(request: dict[str, Any]) -> Any:
             else:
                 gmail_intent = classify_gmail_intent(prompt)
             search_intent = classify_web_search_intent(prompt, provider=provider)
+            if request.get("searchRequested") is True:
+                search_intent = WebSearchIntent(
+                    required=True,
+                    query=prompt,
+                    resolved_dates=search_intent.resolved_dates,
+                    related_queries=search_intent.related_queries,
+                )
             web_search_error = None
             try:
                 web_sources = search_web_intent(search_intent, search=web_search)

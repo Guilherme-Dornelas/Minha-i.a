@@ -24,7 +24,15 @@ import {
 import { McpClientManager } from "./mcpClient.js";
 
 type WorkerResponse<T> = { ok: true; result: T } | { ok: false; error: string; status: number };
-type WebSource = { title: string; url: string; description: string };
+type WebSource = {
+  title: string;
+  url: string;
+  description: string;
+  domain?: string;
+  publishedAt?: string;
+  favicon?: string;
+  sourceId?: string;
+};
 type GmailIntent = {
   action: string;
   query: string;
@@ -225,6 +233,7 @@ async function createOllamaContentStream(
   signal: AbortSignal,
   attachments: Array<{ mimeType: string; data: string }> = [],
   visionModel?: string,
+  chatModel?: string,
 ): Promise<AsyncIterable<string>> {
   const modelMessages = attachments.length
     ? messages.map((message, index) => index === messages.length - 1
@@ -235,7 +244,7 @@ async function createOllamaContentStream(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      model: visionModel ?? CHAT_MODEL,
+      model: attachments.length ? (visionModel ?? chatModel ?? CHAT_MODEL) : (chatModel ?? CHAT_MODEL),
       messages: modelMessages,
       stream: true,
       keep_alive: MODEL_KEEP_ALIVE,
@@ -635,6 +644,18 @@ app.post("/api/agents/run", asyncRoute(async (request, response) => {
   }
   const allowNetwork = body.allowNetwork === true;
   const requireConfirmation = body.requireConfirmation !== false;
+  if (body.model !== undefined) {
+    if (typeof body.model !== "string" || body.model.length > 200) {
+      throw new HttpError("Modelo selecionado inválido.", 400);
+    }
+    const tags = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: AbortSignal.timeout(2_000) });
+    if (!tags.ok) throw new HttpError("Não foi possível validar os modelos instalados.", 503);
+    const tagsBody = await tags.json() as { models?: Array<{ name?: string }> };
+    const installed = (tagsBody.models ?? []).flatMap((item) => item.name ? [item.name] : []);
+    if (!installed.includes(body.model)) {
+      throw new HttpError("O modelo selecionado não está instalado no Ollama.", 400);
+    }
+  }
 
   response.status(200);
   response.setHeader("content-type", "text/event-stream; charset=utf-8");
@@ -1070,6 +1091,8 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     provider: requestedProvider,
     allowPrivateContext,
     attachments,
+    searchRequested,
+    model: requestedModel,
   } = requestRecord(request.body);
   const provider = resolveChatProvider(requestedProvider);
   const chatStartedAt = performance.now();
@@ -1128,6 +1151,25 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
       403,
     );
   }
+  let chatModel: string | undefined;
+  if (requestedModel !== undefined) {
+    if (typeof requestedModel !== "string" || requestedModel.length > 200) {
+      throw new HttpError("Modelo selecionado inválido.", 400);
+    }
+    if (provider === "ollama") {
+      const tags = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: AbortSignal.timeout(2_000) });
+      if (!tags.ok) throw new HttpError("Não foi possível validar os modelos instalados.", 503);
+      const body = await tags.json() as { models?: Array<{ name?: string }> };
+      const installed = (body.models ?? []).flatMap((item) => item.name ? [item.name] : []);
+      if (!installed.includes(requestedModel)) {
+        throw new HttpError("O modelo selecionado não está instalado no Ollama.", 400);
+      }
+      chatModel = requestedModel;
+    }
+  }
+  if (searchRequested !== undefined && typeof searchRequested !== "boolean") {
+    throw new HttpError("O modo de pesquisa inválido.", 400);
+  }
 
   const prepared = await worker<{
     conversationId: number;
@@ -1135,6 +1177,7 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     messages: Array<{ role: string; content: string; [key: string]: unknown }>;
     sources: Array<{ source: string; content: string; score: number }>;
     webSources: WebSource[];
+    webSearchError?: string;
     gmailIntent: GmailIntent;
   }>({
     action: "prepare_chat",
@@ -1143,6 +1186,7 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
     provider,
     useLibrary: privateContextAuthorized && useLibrary !== false,
     includePrivateContext: privateContextAuthorized,
+    searchRequested: searchRequested === true,
     ...(typeof gmailMessageId === "string" ? { gmailMessageId } : {}),
   });
   if (
@@ -1186,6 +1230,7 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
           data: attachment.data,
         })),
         process.env.GUILHERME_AI_VISION_MODEL?.trim() || undefined,
+        chatModel,
       );
 
     response.status(200);
@@ -1234,6 +1279,7 @@ app.post("/api/chat", asyncRoute(async (request, response) => {
       provider,
       sources: prepared.sources,
       webSources: prepared.webSources,
+      webSearchError: prepared.webSearchError,
       gmailData: gmailResult?.data,
       gmailDraft: gmailResult?.draft,
     })}\n\n`);

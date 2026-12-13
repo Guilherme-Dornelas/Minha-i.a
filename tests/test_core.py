@@ -607,6 +607,7 @@ class ToolRegistryTests(unittest.TestCase):
             "filesystem_write",
             "filesystem_delete",
             "process_run",
+            "criar_planilha",
         })
         self.assertEqual(registry.execute("calculator", "2 + 2"), 4.0)
         self.assertEqual(registry.execute("datetime", ""), tools["data_hora"].handler(""))

@@ -73,10 +73,14 @@ class VoiceTests(unittest.TestCase):
         audio = base64.b64decode(result["audioBase64"])
         self.assertEqual(result["mimeType"], "audio/wav")
         self.assertEqual(result["voiceId"], "pt-male")
-        with tempfile.NamedTemporaryFile(suffix=".wav") as temporary:
-            Path(temporary.name).write_bytes(audio)
-            with wave.open(temporary.name, "rb") as decoded:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(audio)
+        try:
+            with wave.open(str(temporary_path), "rb") as decoded:
                 self.assertEqual(decoded.getframerate(), 16_000)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     def test_synthesis_rejects_unknown_installed_voice(self):
         class FakeVoice:
@@ -135,10 +139,14 @@ class VoiceTests(unittest.TestCase):
         audio = base64.b64decode(result["audioBase64"])
         self.assertEqual(result["voiceId"], PIPER_VOICE_ID)
         self.assertEqual(result["mimeType"], "audio/wav")
-        with tempfile.NamedTemporaryFile(suffix=".wav") as temporary:
-            Path(temporary.name).write_bytes(audio)
-            with wave.open(temporary.name, "rb") as decoded:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(audio)
+        try:
+            with wave.open(str(temporary_path), "rb") as decoded:
                 self.assertEqual(decoded.getframerate(), 22_050)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     def test_explicit_piper_voice_requires_downloaded_model(self):
         with tempfile.TemporaryDirectory() as directory:

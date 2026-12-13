@@ -49,7 +49,15 @@ const VoiceStudio = lazy(() => import("./VoiceStudio"));
 type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
 type ChatMode = "chat" | "agent";
-type WebSource = { title: string; url: string; description: string };
+type WebSource = {
+  title: string;
+  url: string;
+  description: string;
+  domain?: string;
+  publishedAt?: string;
+  favicon?: string;
+  sourceId?: string;
+};
 type GmailStatus = { configured: boolean; connected: boolean; email: string | null };
 type GmailMessageSummary = {
   id: string;
@@ -104,6 +112,7 @@ type Message = {
   provider?: ChatProvider | null;
   sources?: Array<{ source: string; content: string; score: number }>;
   webSources?: WebSource[];
+  webSearchError?: string;
   gmailData?: GmailChatData;
   gmailDraft?: GmailDraft;
   loading?: boolean;
@@ -197,6 +206,9 @@ function App() {
   const [question, setQuestion] = useState("");
   const [useLibrary, setUseLibrary] = useState(true);
   const [provider, setProvider] = useState<ChatProvider>("ollama");
+  const [selectedModel, setSelectedModel] = useState("");
+  const [installedModels, setInstalledModels] = useState<string[]>([]);
+  const [useSearch, setUseSearch] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>("chat");
   const [allowFilesystem, setAllowFilesystem] = useState(false);
   const [allowFilesystemWrite, setAllowFilesystemWrite] = useState(false);
@@ -251,6 +263,10 @@ function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [sourcePanelOpen, setSourcePanelOpen] = useState(true);
+  const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const spreadsheetInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -291,10 +307,84 @@ function App() {
     requestAnimationFrame(() => document.getElementById(`document-tab-${nextTab.id}`)?.focus());
   };
 
+  const latestWebSources = [...messages]
+    .reverse()
+    .find((message) => message.role === "assistant" && message.webSources?.length)?.webSources ?? [];
+
+  const listenInChat = async () => {
+    if (voiceBusy || busy) return;
+    setVoiceBusy(true);
+    setError("");
+    try {
+      const result = await api<{ text: string }>("/api/voice/listen", {
+        method: "POST",
+        body: JSON.stringify({ durationSeconds: 7 }),
+      });
+      const transcript = result.text.trim();
+      if (!transcript) {
+        setNotice("Não foi possível identificar fala. Tente novamente.");
+        return;
+      }
+      setQuestion(transcript);
+      await sendMessage(transcript);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível usar o microfone.");
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const speakMessage = async (message: Message) => {
+    if (!message.content) return;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setVoiceBusy(true);
+    try {
+      const result = await api<{ audioBase64: string; mimeType: string }>("/api/voice/synthesize", {
+        method: "POST",
+        body: JSON.stringify({ text: message.content.slice(0, 8000), voiceId: "jarvis" }),
+      });
+      const audio = new Audio(`data:${result.mimeType};base64,${result.audioBase64}`);
+      audioRef.current = audio;
+      audio.addEventListener("ended", () => {
+        audioRef.current = null;
+        setVoiceBusy(false);
+      });
+      await audio.play();
+    } catch (cause) {
+      setVoiceBusy(false);
+      setError(cause instanceof Error ? cause.message : "Não foi possível reproduzir a resposta.");
+    }
+  };
+
+  const stopSpeaking = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setVoiceBusy(false);
+  };
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("guilherme-ai-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    void api<{
+      installedModels: string[];
+      chatModel: string;
+    }>("/api/models")
+      .then((result) => {
+        setInstalledModels(result.installedModels);
+        setSelectedModel((current) => current || result.chatModel);
+      })
+      .catch(() => {
+        setInstalledModels([]);
+      });
+  }, []);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -454,6 +544,7 @@ function App() {
           question: trimmed,
           conversationId,
           provider: "ollama",
+          model: selectedModel || undefined,
           preset: "chat",
           allowNetwork: false,
           requireConfirmation: true,
@@ -577,6 +668,8 @@ function App() {
           provider,
           allowPrivateContext: sharePrivateContext,
           attachments,
+          searchRequested: useSearch,
+          model: provider === "ollama" && selectedModel ? selectedModel : undefined,
           ...(gmailMessageId ? { gmailMessageId } : {}),
         }),
       });
@@ -612,6 +705,7 @@ function App() {
         if (eventName === "done") {
           completed = true;
           finalAnswer = event.answer ?? "";
+          if (event.webSearchError) setNotice(event.webSearchError);
           setMessages((current) => current.map((message) => message.id === assistantId
             ? {
               ...message,
@@ -1077,7 +1171,12 @@ function App() {
               : health?.ollamaConnected ? "Ollama · local e privado" : "Ollama desconectado"}</span>
             <ShieldCheck size={15} className={`shield-icon ${provider === "gemini" ? "cloud-selected" : ""}`} />
           </div>
-          <button className="icon-button top-search" title="Pesquisar (em breve)" disabled><Search size={18} /></button>
+          <button
+            className={`icon-button top-search ${useSearch ? "active" : ""}`}
+            title={useSearch ? "Pesquisa web ativada" : "Ativar pesquisa web"}
+            aria-pressed={useSearch}
+            onClick={() => setUseSearch((current) => !current)}
+          ><Search size={18} /></button>
         </header>
 
         <section className={`content-area ${page === "chat" ? "chat-content" : "tool-content"}`}>
@@ -1131,6 +1230,13 @@ function App() {
                           {message.role === "assistant" && message.content && (
                             <div className="message-actions">
                               <button onClick={() => void copyText(message.content)} title="Copiar resposta"><Copy size={14} /></button>
+                              <button
+                                onClick={() => voiceBusy ? stopSpeaking() : void speakMessage(message)}
+                                title={voiceBusy ? "Interromper áudio" : "Ouvir resposta"}
+                                aria-label={voiceBusy ? "Interromper áudio" : "Ouvir resposta"}
+                              >
+                                {voiceBusy ? <X size={14} /> : <Activity size={14} />}
+                              </button>
                               {!message.loading && <button onClick={() => openDocumentTab(message)} title="Abrir como documento" aria-label="Abrir resposta como documento"><FileText size={14} /></button>}
                               {message.sources && message.sources.length > 0 && <span>{message.sources.length} fonte(s)</span>}
                             </div>
@@ -1147,16 +1253,16 @@ function App() {
                             </details>
                           )}
                           {message.webSources && message.webSources.length > 0 && (
-                            <details className="sources-card web-sources-card">
-                              <summary><Search size={14} /> Fontes da internet <ChevronDown size={14} /></summary>
-                              {message.webSources.map((source, index) => (
-                                <div key={`${source.url}-${index}`} className="source-item">
-                                  <b>[W{index + 1}] <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></b>
-                                  {source.description && <p>{source.description}</p>}
-                                  <small>{source.url}</small>
-                                </div>
-                              ))}
-                            </details>
+                            <button
+                              className="source-panel-trigger"
+                              onClick={() => {
+                                setSourcePanelOpen(true);
+                                setSelectedSourceUrl("");
+                              }}
+                            >
+                              <Search size={14} />
+                              Ver {message.webSources.length} fonte{message.webSources.length === 1 ? "" : "s"}
+                            </button>
                           )}
                           {message.gmailData?.error && (
                             <div className="gmail-result-card" role="status">{message.gmailData.error}</div>
@@ -1238,6 +1344,65 @@ function App() {
                     </div>
                   </aside>
                 )}
+                {!activeDocumentTab && latestWebSources.length > 0 && sourcePanelOpen && (
+                  <aside className="source-panel" aria-label="Fontes consultadas">
+                    <div className="source-panel-header">
+                      <div>
+                        <strong>Fontes</strong>
+                        <span>{latestWebSources.length} resultado{latestWebSources.length === 1 ? "" : "s"}</span>
+                      </div>
+                      <button
+                        className="icon-button"
+                        onClick={() => setSourcePanelOpen(false)}
+                        aria-label="Recolher painel de fontes"
+                        title="Recolher"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    <div className="source-panel-list">
+                      {latestWebSources.map((source, index) => {
+                        let domain = source.domain;
+                        if (!domain) {
+                          try { domain = new URL(source.url).hostname.replace(/^www\./, ""); } catch { domain = ""; }
+                        }
+                        return (
+                          <article
+                            key={`${source.url}-${index}`}
+                            id={`source-${index + 1}`}
+                            className={`source-card ${selectedSourceUrl === source.url ? "selected" : ""}`}
+                            onMouseEnter={() => setSelectedSourceUrl(source.url)}
+                          >
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => setSelectedSourceUrl(source.url)}
+                            >
+                              <span className="source-card-number">{index + 1}</span>
+                              <span className="source-card-content">
+                                {domain && <small>{domain}</small>}
+                                <strong>{source.title}</strong>
+                                {source.description && <p>{source.description}</p>}
+                                {source.publishedAt && <time>{source.publishedAt}</time>}
+                              </span>
+                            </a>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </aside>
+                )}
+                {!activeDocumentTab && latestWebSources.length > 0 && !sourcePanelOpen && (
+                  <button
+                    className="source-panel-reopen"
+                    onClick={() => setSourcePanelOpen(true)}
+                    title="Mostrar fontes"
+                  >
+                    <Search size={15} />
+                    <span>{latestWebSources.length}</span>
+                  </button>
+                )}
               </div>
 
               <div className="composer-wrap">
@@ -1268,6 +1433,15 @@ function App() {
                       </button>
                       <input ref={fileInput} type="file" accept=".txt,.pdf" hidden onChange={(event) => void uploadFile(event.target.files?.[0])} />
                       <span className="composer-divider" />
+                      <button
+                        type="button"
+                        className={`composer-icon ${useSearch ? "active" : ""}`}
+                        onClick={() => setUseSearch((current) => !current)}
+                        aria-pressed={useSearch}
+                        title={useSearch ? "Pesquisa web ativada" : "Pesquisar na internet"}
+                      >
+                        <Search size={16} />
+                      </button>
                       <label className="mode-select provider-select">
                         <Sparkles size={14} />
                         <select
@@ -1308,8 +1482,30 @@ function App() {
                       </label>
                     </div>
                     <div className="composer-right">
-                      <span className="model-chip"><span /> {health?.chatModel === "guilherme-ai" ? "Neno" : health?.chatModel ?? "Neno"}</span>
-                      <button type="button" className="composer-icon mic-disabled" title="Voz: configuração opcional"><Activity size={17} /></button>
+                      {provider === "ollama" && installedModels.length > 0 ? (
+                        <label className="model-select" title="Modelo Ollama instalado">
+                          <select
+                            value={selectedModel}
+                            onChange={(event) => setSelectedModel(event.target.value)}
+                            aria-label="Modelo Ollama"
+                          >
+                            {installedModels.map((model) => (
+                              <option key={model} value={model}>{model}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <span className="model-chip"><span /> {health?.chatModel === "guilherme-ai" ? "Neno" : health?.chatModel ?? "Neno"}</span>
+                      )}
+                      <button
+                        type="button"
+                        className={`composer-icon ${voiceBusy ? "active" : ""}`}
+                        onClick={() => void listenInChat()}
+                        title={voiceBusy ? "Ouvindo..." : "Gravar mensagem por voz"}
+                        disabled={busy || voiceBusy}
+                      >
+                        {voiceBusy ? <LoaderCircle className="spin" size={17} /> : <Mic size={17} />}
+                      </button>
                       {chatMode === "agent" && busy && (
                         <button type="button" className="composer-icon" onClick={() => void cancelAgent()} title="Parar agente">
                           <X size={17} />
