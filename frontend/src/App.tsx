@@ -1,7 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   Activity,
-  ArrowDown,
   ArrowUp,
   BookOpen,
   Check,
@@ -9,6 +8,7 @@ import {
   CircleHelp,
   Clock3,
   Cloud,
+  Code2,
   Computer,
   Copy,
   Download,
@@ -26,21 +26,19 @@ import {
   Mic,
   Mail,
   Menu,
-  MessageSquare,
   Moon,
-  MoreHorizontal,
   Plus,
   Search,
   Send,
   Settings,
   ShieldCheck,
   Sparkles,
+  Star,
   Sun,
   Trash2,
   Upload,
   UserRound,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -160,15 +158,6 @@ type ProjectReport = {
 };
 type DocumentTab = { id: string; title: string; content: string };
 
-const navigation: Array<{ id: Page; label: string; icon: LucideIcon }> = [
-  { id: "chat", label: "Conversas", icon: MessageSquare },
-  { id: "voice", label: "Conversa por voz", icon: Mic },
-  { id: "library", label: "Biblioteca", icon: BookOpen },
-  { id: "memories", label: "Memórias", icon: Hash },
-  { id: "notes", label: "Notas", icon: FileText },
-  { id: "tools", label: "Ferramentas", icon: FlaskConical },
-];
-
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -196,11 +185,12 @@ function App() {
   const [page, setPage] = useState<Page>("chat");
   const [collapsed, setCollapsed] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(
-    () => localStorage.getItem("guilherme-ai-theme") === "light" ? "light" : "dark",
+    () => localStorage.getItem("guilherme-ai-theme") === "dark" ? "dark" : "light",
   );
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [messageRatings, setMessageRatings] = useState<Record<string, number>>({});
   const [documentTabs, setDocumentTabs] = useState<DocumentTab[]>([]);
   const [activeDocumentTabId, setActiveDocumentTabId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
@@ -263,11 +253,14 @@ function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [conversationSearch, setConversationSearch] = useState("");
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
   const [sourcePanelOpen, setSourcePanelOpen] = useState(true);
   const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
   const [voiceBusy, setVoiceBusy] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const conversationSearchInput = useRef<HTMLInputElement>(null);
   const spreadsheetInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const messageEnd = useRef<HTMLDivElement>(null);
@@ -293,7 +286,7 @@ function App() {
     setDocumentTabs([]);
     setActiveDocumentTabId(null);
   };
-  const handleDocumentTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+  const handleDocumentTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     const currentIndex = documentTabs.findIndex((tab) => tab.id === activeDocumentTabId);
     let nextIndex = currentIndex;
     if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % documentTabs.length;
@@ -371,6 +364,17 @@ function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("guilherme-ai-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        conversationSearchInput.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   useEffect(() => {
     void api<{
@@ -1102,6 +1106,9 @@ function App() {
       settings: "Configurações",
       email: "E-mail",
     } as Record<Exclude<Page, "chat">, string>)[page];
+  const filteredConversations = conversations.filter((item) => (
+    item.title.toLocaleLowerCase("pt-BR").includes(conversationSearch.toLocaleLowerCase("pt-BR"))
+  ));
 
   return (
     <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""} ${mobileSidebar ? "mobile-sidebar-open" : ""}`}>
@@ -1115,34 +1122,77 @@ function App() {
           </button>
         </div>
 
+        {!collapsed && (
+          <label className="conversation-search">
+            <Search size={15} />
+            <input
+              ref={conversationSearchInput}
+              value={conversationSearch}
+              onChange={(event) => setConversationSearch(event.target.value)}
+              placeholder="Buscar conversas"
+              aria-label="Buscar conversas"
+            />
+            <kbd>⌘ K</kbd>
+          </label>
+        )}
+
         <button className="new-chat-button" onClick={() => void newConversation()} title="Nova conversa">
           <Plus size={17} /> {!collapsed && <span>Nova conversa</span>}
-          {!collapsed && <kbd>⌘ K</kbd>}
         </button>
 
         <div className="nav-list">
-          {navigation.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={`nav-item ${page === id ? "active" : ""}`} onClick={() => navigate(id)} title={label}>
-              <Icon size={17} /><span>{!collapsed && label}</span>
-            </button>
-          ))}
+          <button className={`nav-item ${page === "library" ? "active" : ""}`} onClick={() => navigate("library")} title="Biblioteca">
+            <BookOpen size={17} /><span>{!collapsed && "Biblioteca"}</span>
+          </button>
+
+          {!collapsed && <div className="sidebar-section-heading"><span>MEU NENO</span></div>}
+          <button className={`nav-item ${page === "tools" ? "active" : ""}`} onClick={() => navigate("tools")} title="Habilidades e ferramentas">
+            <Sparkles size={17} /><span>{!collapsed && "Habilidades & Ferramentas"}</span>
+          </button>
+          <button className={`nav-item ${page === "memories" || page === "notes" ? "active" : ""}`} onClick={() => navigate("memories")} title="Memórias e notas">
+            <Hash size={17} /><span>{!collapsed && "Memórias & Notas"}</span>
+          </button>
           <button className={`nav-item ${page === "email" ? "active" : ""}`} onClick={() => navigate("email")} title="Gmail">
-            <Mail size={17} /><span>{!collapsed && "E-mail"}</span>
+            <Mail size={17} /><span>{!collapsed && "Gmail"}</span>
+          </button>
+
+          {!collapsed && <div className="sidebar-section-heading"><span>EXPLORAR</span></div>}
+          <button className="nav-item" onClick={() => navigate("tools")} title="Análise de projetos">
+            <FolderOpen size={17} /><span>{!collapsed && "Análise de Projetos"}</span>
+          </button>
+          <button className="nav-item" onClick={() => navigate("tools")} title="Planilhas XLSX e CSV">
+            <FileSpreadsheet size={17} /><span>{!collapsed && "Planilhas XLSX/CSV"}</span>
+          </button>
+          <button
+            className={`nav-item ${page === "chat" && useSearch ? "active" : ""}`}
+            onClick={() => { setUseSearch(true); navigate("chat"); composer.current?.focus(); }}
+            title="Pesquisa Web"
+          >
+            <Search size={17} /><span>{!collapsed && "Pesquisa Web (SearXNG)"}</span>
+          </button>
+          <button
+            className={`nav-item ${page === "chat" && chatMode === "agent" ? "active" : ""}`}
+            onClick={() => { setChatMode("agent"); navigate("chat"); composer.current?.focus(); }}
+            title="Modo Agente"
+          >
+            <Activity size={17} /><span>{!collapsed && "Modo Agente"}</span>
+          </button>
+          <button className={`nav-item ${page === "voice" ? "active" : ""}`} onClick={() => navigate("voice")} title="Conversa por voz">
+            <Mic size={17} /><span>{!collapsed && "Conversa por voz"}</span>
           </button>
         </div>
 
         {!collapsed && (
           <>
-            <div className="sidebar-section-heading"><span>SEU ESPAÇO</span><MoreHorizontal size={15} /></div>
-            <button className="nav-item muted-nav" onClick={() => navigate("tools")}><FolderOpen size={17} /><span>Projetos</span><span className="soon-dot" /></button>
             <div className="history-heading"><History size={14} /><span>Recentes</span></div>
             <div className="conversation-list">
-              {conversations.map((item) => (
+              {filteredConversations.map((item) => (
                 <button key={item.id} className={`conversation-item ${conversationId === item.id ? "selected" : ""}`} onClick={() => void selectConversation(item.id)}>
                   <span className="conversation-title">{item.title}</span>
                   {!item.is_default && <span className="conversation-delete" onClick={(event) => void deleteConversation(event, item)} role="button" aria-label="Excluir conversa"><X size={13} /></span>}
                 </button>
               ))}
+              {filteredConversations.length === 0 && <span className="conversation-empty">Nenhuma conversa encontrada</span>}
             </div>
           </>
         )}
@@ -1150,8 +1200,8 @@ function App() {
         <div className="sidebar-bottom">
           <button className="nav-item" onClick={() => navigate("settings")} title="Configurações"><Settings size={17} /><span>{!collapsed && "Configurações"}</span></button>
           <div className="profile-row">
-            <div className="avatar"><UserRound size={16} /></div>
-            {!collapsed && <div className="profile-text"><strong>Guilherme</strong><small>Execução local</small></div>}
+            <div className="avatar"><span>GD</span></div>
+            {!collapsed && <div className="profile-text"><strong>Guilherme Dornelas</strong><small>Workspace local</small></div>}
             {!collapsed && <button className="icon-button profile-menu" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="Alternar tema">{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>}
           </div>
         </div>
@@ -1161,22 +1211,40 @@ function App() {
         <header className="topbar">
           <div className="topbar-title">
             <button className="icon-button mobile-menu" onClick={() => setMobileSidebar(true)} aria-label="Abrir menu"><Menu size={19} /></button>
-            <span>{title}</span>
-            <button className="icon-button top-chevron" aria-label="Menu de conversa"><ChevronDown size={16} /></button>
+            {page === "chat" ? (
+              <label className="topbar-provider">
+                {provider === "ollama" ? <Computer size={15} /> : <Cloud size={15} />}
+                <select
+                  value={provider}
+                  onChange={(event) => {
+                    const nextProvider = event.target.value === "gemini" ? "gemini" : "ollama";
+                    setProvider(nextProvider);
+                    if (nextProvider === "ollama") setAllowPrivateContext(false);
+                  }}
+                  aria-label="Provedor de IA"
+                >
+                  <option value="ollama">Ollama Local · {health?.chatModel === "guilherme-ai" ? "Llama 3.2 3B" : health?.chatModel ?? "Neno"}</option>
+                  <option value="gemini">Gemini API · Nuvem</option>
+                </select>
+                <ChevronDown size={14} />
+              </label>
+            ) : <span>{title}</span>}
           </div>
-          <div className="topbar-status">
-            <span className={`status-dot ${health?.ollamaConnected ? "online" : "offline"}`} />
+          <div className={`topbar-status ${provider === "gemini" ? "cloud-status" : ""}`}>
+            <span className={`status-dot ${provider === "gemini" ? "cloud-dot" : health?.ollamaConnected ? "online" : "offline"}`} />
             <span>{provider === "gemini"
-              ? "Gemini · processamento na nuvem"
-              : health?.ollamaConnected ? "Ollama · local e privado" : "Ollama desconectado"}</span>
+              ? "Gemini selecionado · dados na nuvem"
+              : health?.ollamaConnected ? "Processamento local e privado" : "Ollama desconectado"}</span>
             <ShieldCheck size={15} className={`shield-icon ${provider === "gemini" ? "cloud-selected" : ""}`} />
           </div>
-          <button
-            className={`icon-button top-search ${useSearch ? "active" : ""}`}
-            title={useSearch ? "Pesquisa web ativada" : "Ativar pesquisa web"}
-            aria-pressed={useSearch}
-            onClick={() => setUseSearch((current) => !current)}
-          ><Search size={18} /></button>
+          {page === "chat" && provider === "ollama" && installedModels.length > 0 && (
+            <label className="topbar-model">
+              <select value={selectedModel} onChange={(event) => setSelectedModel(event.target.value)} aria-label="Modelo Ollama">
+                {installedModels.map((model) => <option key={model} value={model}>{model}</option>)}
+              </select>
+            </label>
+          )}
+          <button className="icon-button top-search" onClick={() => navigate("settings")} title="Configurações e privacidade" aria-label="Configurações e privacidade"><Settings size={17} /></button>
         </header>
 
         <section className={`content-area ${page === "chat" ? "chat-content" : "tool-content"}`}>
@@ -1189,18 +1257,26 @@ function App() {
                 <div className={`conversation-main ${messages.length ? "" : "empty-main"}`}>
                 {messages.length === 0 ? (
                   <div className="welcome-panel">
-                    <div className="welcome-orb"><Sparkles size={22} /></div>
-                    <div className="eyebrow"><span className="eyebrow-line" /> {provider === "gemini" ? "GEMINI · NUVEM" : "ASSISTENTE LOCAL"} <span className="eyebrow-line" /></div>
-                    <h1>Como posso ajudar<br /><span>hoje?</span></h1>
+                    <div className="eyebrow"><span className="status-dot online" /> PRONTO PARA AJUDAR</div>
+                    <h1>O que posso fazer<br />por você?</h1>
                     <p>{provider === "gemini"
                       ? "Esta conversa será processada pelo Gemini na nuvem. Contexto privado só será compartilhado com sua autorização."
-                      : "Converse com sua assistente local ou consulte seus documentos com privacidade."}</p>
+                      : "Seu assistente pessoal, executando com privacidade neste computador."}</p>
                     <div className="suggestion-grid">
-                      <button onClick={() => void sendMessage("Explique em palavras simples como funciona a busca em documentos nesta assistente.")}>
-                        <BookOpen size={17} /><span><b>Entender meus documentos</b><small>Faça perguntas sobre a biblioteca</small></span><ArrowUp size={15} />
+                      <button onClick={() => navigate("tools")}>
+                        <Code2 size={17} /><span><b>Analisar projeto</b><small>Revisão estática e segura</small></span><ArrowUp size={15} />
                       </button>
-                      <button onClick={() => void sendMessage("Dê três ideias úteis para organizar minhas tarefas de hoje.")}>
-                        <Sparkles size={17} /><span><b>Começar uma conversa</b><small>Peça ideias, explicações ou ajuda</small></span><ArrowUp size={15} />
+                      <button onClick={() => navigate("tools")}>
+                        <FileSpreadsheet size={17} /><span><b>Criar planilha</b><small>XLSX com várias abas</small></span><ArrowUp size={15} />
+                      </button>
+                      <button onClick={() => { setUseSearch(true); composer.current?.focus(); }}>
+                        <Search size={17} /><span><b>Pesquisar na web</b><small>Resultados via SearXNG</small></span><ArrowUp size={15} />
+                      </button>
+                      <button onClick={() => { setUseLibrary(true); navigate("chat"); composer.current?.focus(); }}>
+                        <BookOpen size={17} /><span><b>Ler biblioteca</b><small>Consulte seus documentos</small></span><ArrowUp size={15} />
+                      </button>
+                      <button onClick={() => navigate("tools")}>
+                        <Sparkles size={17} /><span><b>Mais ações</b><small>Explore as ferramentas</small></span><ArrowUp size={15} />
                       </button>
                     </div>
                   </div>
@@ -1313,6 +1389,37 @@ function App() {
                               </button>
                             </div>
                           )}
+                          {message.role === "assistant" && !message.loading && message.content && (
+                            <>
+                              <div className="message-rating" aria-label="Avalie esta resposta">
+                                <span>Como foi este resultado?</span>
+                                {[1, 2, 3, 4, 5].map((rating) => (
+                                  <button
+                                    key={rating}
+                                    type="button"
+                                    className={rating <= (messageRatings[String(message.id)] ?? 0) ? "rated" : ""}
+                                    onClick={() => setMessageRatings((current) => ({ ...current, [String(message.id)]: rating }))}
+                                    aria-label={`${rating} de 5 estrelas`}
+                                    aria-pressed={(messageRatings[String(message.id)] ?? 0) === rating}
+                                  ><Star size={13} fill={rating <= (messageRatings[String(message.id)] ?? 0) ? "currentColor" : "none"} /></button>
+                                ))}
+                              </div>
+                              {messages[messages.length - 1]?.id === message.id && (
+                                <div className="continuation-suggestions">
+                                  <span>Sugestões para continuar</span>
+                                  {[
+                                    "Mostre os próximos passos práticos.",
+                                    "Resuma esta resposta em pontos principais.",
+                                    "Quais são as limitações ou pontos de atenção?",
+                                  ].map((suggestion) => (
+                                    <button key={suggestion} onClick={() => { setQuestion(suggestion); composer.current?.focus(); }}>
+                                      <span>↳</span>{suggestion}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
                       </article>
                     ))}
@@ -1406,6 +1513,14 @@ function App() {
               </div>
 
               <div className="composer-wrap">
+                <div className="composer-context" aria-label="Contexto da conversa">
+                  <span className="context-pill local-context"><span className="status-dot online" /> {provider === "ollama" ? "Local · SQLite" : "Gemini · Nuvem"}</span>
+                  <button type="button" className={`context-pill ${useLibrary ? "context-active" : ""}`} onClick={() => setUseLibrary((current) => !current)} aria-pressed={useLibrary}>
+                    <BookOpen size={12} /> Biblioteca
+                  </button>
+                  {useSearch && <button type="button" className="context-pill context-web" onClick={() => setUseSearch(false)} aria-pressed="true"><Search size={12} /> Pesquisa Web <X size={11} /></button>}
+                  {chatMode === "agent" && <span className="context-pill context-agent"><Activity size={12} /> Modo Agente</span>}
+                </div>
                 <form className="composer" onSubmit={submitMessage}>
                   <textarea
                     ref={composer}
@@ -1422,26 +1537,60 @@ function App() {
                         void sendMessage(question);
                       }
                     }}
-                    placeholder="Pergunte qualquer coisa..."
+                    placeholder="Atribua uma tarefa ou digite / para mais opções"
                     maxLength={4000}
                     disabled={busy || !conversationId}
                   />
                   <div className="composer-controls">
                     <div className="composer-left">
-                      <button type="button" className="composer-icon" onClick={() => fileInput.current?.click()} title="Anexar TXT ou PDF" disabled={uploading}>
-                        {uploading ? <LoaderCircle className="spin" size={17} /> : <Plus size={18} />}
-                      </button>
+                      <div className="composer-add-menu">
+                        <button
+                          type="button"
+                          className="composer-icon"
+                          onClick={() => setSourceMenuOpen((current) => !current)}
+                          title="Adicionar arquivo ou contexto"
+                          aria-label="Adicionar arquivo ou contexto"
+                          aria-haspopup="menu"
+                          aria-expanded={sourceMenuOpen}
+                          disabled={uploading}
+                        >
+                          {uploading ? <LoaderCircle className="spin" size={17} /> : <Plus size={18} />}
+                        </button>
+                        {sourceMenuOpen && (
+                          <div className="context-menu" role="menu" aria-label="Adicionar contexto">
+                            <strong>Adicionar ao contexto</strong>
+                            <button role="menuitem" onClick={() => { setSourceMenuOpen(false); fileInput.current?.click(); }}>
+                              <Upload size={15} /><span><b>Arquivos locais</b><small>Importar TXT ou PDF</small></span>
+                            </button>
+                            <button role="menuitem" onClick={() => { setSourceMenuOpen(false); navigate("library"); }}>
+                              <BookOpen size={15} /><span><b>Biblioteca</b><small>Gerenciar documentos locais</small></span>
+                            </button>
+                            <button role="menuitem" onClick={() => { setSourceMenuOpen(false); navigate("tools"); }}>
+                              <FolderOpen size={15} /><span><b>Ferramentas</b><small>Projetos e planilhas</small></span>
+                            </button>
+                            <button role="menuitem" onClick={() => { setSourceMenuOpen(false); navigate("email"); }}>
+                              <Mail size={15} /><span><b>Gmail</b><small>Leitura e envio com confirmação</small></span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
                       <input ref={fileInput} type="file" accept=".txt,.pdf" hidden onChange={(event) => void uploadFile(event.target.files?.[0])} />
-                      <span className="composer-divider" />
+                      <button
+                        type="button"
+                        className="composer-icon project-shortcut"
+                        onClick={() => navigate("tools")}
+                        title="Análise estática de projetos"
+                      >
+                        <FolderOpen size={16} />
+                      </button>
                       <button
                         type="button"
                         className={`composer-icon ${useSearch ? "active" : ""}`}
                         onClick={() => setUseSearch((current) => !current)}
                         aria-pressed={useSearch}
-                        title={useSearch ? "Pesquisa web ativada" : "Pesquisar na internet"}
-                      >
-                        <Search size={16} />
-                      </button>
+                        title={useSearch ? "Desativar pesquisa na web" : "Pesquisar na web"}
+                      ><Search size={16} /></button>
+                      <span className="composer-divider" />
                       <label className="mode-select provider-select">
                         <Sparkles size={14} />
                         <select
@@ -1463,40 +1612,8 @@ function App() {
                         </select>
                         <ChevronDown size={13} />
                       </label>
-                      <span className="composer-divider" />
-                      <label className="mode-select provider-select">
-                        <Sparkles size={14} />
-                        <select
-                          value={provider}
-                          onChange={(event) => {
-                            const nextProvider = event.target.value === "gemini" ? "gemini" : "ollama";
-                            setProvider(nextProvider);
-                            if (nextProvider === "ollama") setAllowPrivateContext(false);
-                          }}
-                          aria-label="Provedor de IA"
-                        >
-                          <option value="ollama">Ollama — Local</option>
-                          <option value="gemini">Gemini — Nuvem</option>
-                        </select>
-                        <ChevronDown size={13} />
-                      </label>
                     </div>
                     <div className="composer-right">
-                      {provider === "ollama" && installedModels.length > 0 ? (
-                        <label className="model-select" title="Modelo Ollama instalado">
-                          <select
-                            value={selectedModel}
-                            onChange={(event) => setSelectedModel(event.target.value)}
-                            aria-label="Modelo Ollama"
-                          >
-                            {installedModels.map((model) => (
-                              <option key={model} value={model}>{model}</option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : (
-                        <span className="model-chip"><span /> {health?.chatModel === "guilherme-ai" ? "Neno" : health?.chatModel ?? "Neno"}</span>
-                      )}
                       <button
                         type="button"
                         className={`composer-icon ${voiceBusy ? "active" : ""}`}
