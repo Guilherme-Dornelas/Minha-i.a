@@ -739,6 +739,7 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 "SELECT id FROM agent_schedules WHERE status='active' AND interval_seconds IS NOT NULL "
                 "AND next_run_at <= datetime('now') ORDER BY next_run_at LIMIT 3"
             ).fetchall()
+            connection.commit()
             results = []
             for row in due:
                 schedule_id = int(row["id"])
