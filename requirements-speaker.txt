@@ -1,0 +1,2 @@
+-r requirements-voice.txt
+resemblyzer>=0.1.4
