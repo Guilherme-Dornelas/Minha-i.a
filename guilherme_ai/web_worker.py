@@ -1156,11 +1156,14 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 if use_library and include_private_context
                 else []
             )
-            memories = (
-                relevant_memories(connection, prompt)
-                if include_private_context
-                else []
-            )
+            memories = []
+            if include_private_context:
+                legacy_memories = relevant_memories(connection, prompt)
+                ranked_items = retrieve_ranked(connection, prompt, limit=8)
+                memories = list(dict.fromkeys(
+                    [str(item) for item in legacy_memories]
+                    + [str(item["content"]) for item in ranked_items]
+                ))[:12]
             history = (
                 connection.execute(
                     """
