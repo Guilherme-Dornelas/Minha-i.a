@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, Globe, Play, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, Globe, Play, ShieldAlert, ShieldCheck, Wrench, Monitor, Brain } from "lucide-react";
 
 type Skill = { id: number; name: string; version: string; description: string; status: string };
 type Task = { id: number; name: string; prompt: string; status: string; max_runs: number; run_count: number };
@@ -45,6 +45,14 @@ export default function AgentControlCenter() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [windowsInfo, setWindowsInfo] = useState<{ available: boolean; backend: string; allowedApps: string[]; requiresConfirmation: boolean } | null>(null);
+  const [windowsList, setWindowsList] = useState<Array<{ title: string; processId: number; visible: boolean }>>([]);
+  const [selectedApp, setSelectedApp] = useState("notepad.exe");
+  const [memoryText, setMemoryText] = useState("");
+  const [memorySuggestions, setMemorySuggestions] = useState<Array<{ category: string; content: string; confidence: number; requiresConfirmation: boolean }>>([]);
+  const [memoryQuery, setMemoryQuery] = useState("");
+  const [memoryResults, setMemoryResults] = useState<Array<{ id: number; category: string; content: string; confidence: number; score: number }>>([]);
+
 
   const refresh = useCallback(async () => {
     const results = await Promise.all([
@@ -55,6 +63,8 @@ export default function AgentControlCenter() {
     ]);
     setSkills(results[0]); setTasks(results[1]); setSchedules(results[2]);
     setAgents(results[3]); setPolicies(results[4]); setCache(results[5]);
+    try { setWindowsInfo(await request<{ available: boolean; backend: string; allowedApps: string[]; requiresConfirmation: boolean }>("/api/windows/capabilities")); } catch { setWindowsInfo(null); }
+    try { setWindowsList(await request<Array<{ title: string; processId: number; visible: boolean }>>("/api/windows")); } catch { setWindowsList([]); }
     try { setMcpTools(await request<McpTool[]>("/api/mcp/tools")); }
     catch { setMcpTools([]); }
   }, []);
@@ -86,6 +96,50 @@ export default function AgentControlCenter() {
         {policies?.emergencyStop && <button className="subtle-button" disabled={busy} onClick={() => void updatePolicy({ emergencyStop: false })}>Desativar parada (manual)</button>}
       </div>
       <small className="muted-note">O agendador executa somente tarefas com permissões locais de leitura, respeita limites de execução e permanece desligado por padrão.</small>
+    </div>
+
+    <div className="settings-card neno-control-card">
+      <h3><Monitor size={16} /> Controle do Windows</h3>
+      <p className="muted-note">{windowsInfo?.available ? "Automação nativa disponível." : "Disponível somente no Windows com pywinauto instalado."} Ações restritas a aplicativos permitidos e confirmação explícita; sem execução arbitrária de comandos.</p>
+      <div className="neno-control-inline">
+        <select value={selectedApp} onChange={(event) => setSelectedApp(event.target.value)}>{(windowsInfo?.allowedApps ?? ["notepad.exe", "calc.exe", "explorer.exe"]).map((app) => <option key={app} value={app}>{app}</option>)}</select>
+        <button className="subtle-button" disabled={busy || !windowsInfo?.available} onClick={() => {
+          if (window.confirm(`Confirma abrir ${selectedApp}?`)) void run(
+            () => request("/api/windows/launch", { method: "POST", body: json({ app: selectedApp, confirmed: true }) }),
+            "Aplicativo iniciado.",
+          );
+        }}><Play size={14} /> Abrir aplicativo</button>
+        <button className="subtle-button" disabled={busy || !windowsInfo?.available} onClick={() => void run(async () => setWindowsList(await request("/api/windows")), "Janelas atualizadas.")}>Listar janelas</button>
+      </div>
+      {windowsList.map((item) => <div className="settings-row" key={item.processId + item.title}><div><strong>{item.title}</strong><small>PID {item.processId} · {item.visible ? "visível" : "oculta"}</small></div></div>)}
+    </div>
+
+    <div className="settings-card neno-control-card">
+      <h3><Brain size={16} /> Memória inteligente</h3>
+      <p className="muted-note">Sugestões de fatos e preferências explícitos. Nada é salvo sem sua confirmação.</p>
+      <form className="neno-control-form" onSubmit={async (event) => {
+        event.preventDefault(); setBusy(true); setError(""); setMemorySuggestions([]);
+        try { setMemorySuggestions(await request<Array<{ category: string; content: string; confidence: number; requiresConfirmation: boolean }>>("/api/memory/extract", { method: "POST", body: json({ text: memoryText }) })); }
+        catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na extração."); }
+        finally { setBusy(false); }
+      }}>
+        <textarea value={memoryText} onChange={(event) => setMemoryText(event.target.value)} placeholder="Cole uma frase com um fato ou preferência para avaliar." maxLength={8000} />
+        <button className="primary-button" disabled={busy || !memoryText.trim()}>Identificar memórias explícitas</button>
+      </form>
+      {memorySuggestions.map((item, index) => <div className="settings-row" key={index}>
+        <div><strong>{item.category}</strong><small>{item.content}</small></div>
+        <button className="subtle-button" disabled={busy} onClick={() => void run(() => request("/api/memory/remember-confirmed", { method: "POST", body: json({ content: item.content, category: item.category }) }), "Memória salva após confirmação.")}>Salvar</button>
+      </div>)}
+      <form className="neno-control-form neno-control-inline-form" onSubmit={async (event) => {
+        event.preventDefault(); setBusy(true);
+        try { setMemoryResults(await request<Array<{ id: number; category: string; content: string; confidence: number; score: number }>>("/api/memory/retrieve", { method: "POST", body: json({ query: memoryQuery, limit: 8 }) })); }
+        catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na busca de memória."); }
+        finally { setBusy(false); }
+      }}>
+        <input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} placeholder="Pesquisar memórias relevantes" required />
+        <button className="primary-button" disabled={busy || !memoryQuery.trim()}>Pesquisar</button>
+      </form>
+      {memoryResults.map((item) => <div className="settings-row" key={item.id}><div><strong>{item.category} · relevância {Math.round(item.score * 100)}%</strong><small>{item.content}</small></div></div>)}
     </div>
 
     <div className="settings-card neno-control-card">

@@ -209,6 +209,30 @@ function asyncRoute(
   };
 }
 
+app.post("/api/voice/wakeword/listen", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "voice_wakeword_listen" }));
+}));
+
+app.get("/api/voice/speakers", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "speaker_profiles" }));
+}));
+
+app.post("/api/voice/speakers/enroll", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.label !== "string" || !body.label.trim() || body.label.length > 80) {
+    throw new HttpError("Informe um nome de perfil vocal válido.", 400);
+  }
+  response.status(201).json(await worker({ action: "speaker_enroll", label: body.label }));
+}));
+
+app.post("/api/voice/speakers/identify", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "speaker_identify" }));
+}));
+
+app.delete("/api/voice/speakers/:label", asyncRoute(async (request, response) => {
+  response.json(await worker({ action: "speaker_delete", label: routeString(request.params.label, "Perfil vocal") }));
+}));
+
 app.get("/api/voice/voices", asyncRoute(async (_request, response) => {
   response.json(await worker({ action: "voice_voices" }));
 }));
@@ -1009,6 +1033,24 @@ app.delete("/api/skills/:id", asyncRoute(async (request, response) => {
   }));
 }));
 
+app.post("/api/memory/extract", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.text !== "string" || body.text.length > 8000) throw new HttpError("Texto inválido.", 400);
+  response.json(await worker({ action: "memory_extract", text: body.text }));
+}));
+
+app.post("/api/memory/retrieve", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.query !== "string" || !body.query.trim() || body.query.length > 1000) throw new HttpError("Consulta inválida.", 400);
+  response.json(await worker({ action: "memory_retrieve_ranked", query: body.query, limit: body.limit ?? 8 }));
+}));
+
+app.post("/api/memory/remember-confirmed", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.content !== "string" || typeof body.category !== "string") throw new HttpError("Memória inválida.", 400);
+  response.status(201).json(await worker({ action: "memory_remember_confirmed", content: body.content, category: body.category }));
+}));
+
 app.get("/api/memory", asyncRoute(async (_request, response) => {
   response.json(await worker({ action: "memory_list" }));
 }));
@@ -1072,6 +1114,26 @@ app.patch("/api/multiagents/:id", asyncRoute(async (request, response) => {
     action: "multiagent_status", id: requireInteger(request.params.id, "Agente"),
     status: body.status,
   }));
+}));
+
+app.get("/api/windows/capabilities", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "windows_capabilities" }));
+}));
+
+app.get("/api/windows", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "windows_list" }));
+}));
+
+app.post("/api/windows/launch", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.app !== "string" || body.app.length > 100) throw new HttpError("Aplicativo inválido.", 400);
+  response.json(await worker({ action: "windows_launch", app: body.app, confirmed: body.confirmed === true }));
+}));
+
+app.post("/api/windows/focus", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.titleContains !== "string" || body.titleContains.length > 100) throw new HttpError("Título inválido.", 400);
+  response.json(await worker({ action: "windows_focus", titleContains: body.titleContains, confirmed: body.confirmed === true }));
 }));
 
 app.post("/api/multiagents/orchestrate", asyncRoute(async (request, response) => {
