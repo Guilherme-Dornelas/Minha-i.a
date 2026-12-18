@@ -23,6 +23,20 @@ class ModelRouterTests(unittest.TestCase):
     def test_fallback_when_no_models_are_installed(self):
         self.assertEqual(route_model("chat", models=[], fallback="guilherme-ai").model, "guilherme-ai")
 
+    def test_oversized_models_are_not_selected_when_budget_is_exceeded(self):
+        models = [ModelCandidate("large", 9)]
+        route = route_model("reasoning", models=models, preferred="large", fallback="guilherme-ai", memory_budget_bytes=6)
+        self.assertEqual(route.model, "guilherme-ai")
+
+    def test_inventory_exposes_routes_without_repeated_model_discovery(self):
+        from unittest.mock import patch
+        from guilherme_ai.model_router import model_inventory
+        models = [ModelCandidate("small", 2), ModelCandidate("large", 5)]
+        with patch("guilherme_ai.model_router.discover_models", return_value=models):
+            result = model_inventory()
+        self.assertEqual(result["routes"]["chat"], "small")
+        self.assertEqual(result["routes"]["reasoning"], "large")
+
     def test_discovery_parses_ollama_tags(self):
         get = Mock()
         response = Mock()
