@@ -1063,6 +1063,25 @@ app.post("/api/multiagents", asyncRoute(async (request, response) => {
   }));
 }));
 
+app.patch("/api/multiagents/:id", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (body.status !== "active" && body.status !== "paused") {
+    throw new HttpError("Status do agente inválido.", 400);
+  }
+  response.json(await worker({
+    action: "multiagent_status", id: requireInteger(request.params.id, "Agente"),
+    status: body.status,
+  }));
+}));
+
+app.post("/api/multiagents/orchestrate", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.question !== "string" || !body.question.trim() || body.question.length > 4000) {
+    throw new HttpError("Informe uma pergunta de até 4.000 caracteres.", 400);
+  }
+  response.json(await worker({ action: "multiagent_orchestrate", question: body.question }));
+}));
+
 app.post("/api/multiagents/delegate", asyncRoute(async (request, response) => {
   const body = requestRecord(request.body);
   response.status(201).json(await worker({
@@ -1649,6 +1668,29 @@ app.post("/api/tools/execute", asyncRoute(async (request, response) => {
   }));
 }));
 
+app.post("/api/browser/fetch", asyncRoute(async (request, response) => {
+  const url = request.body?.url;
+  if (typeof url !== "string" || !url.trim() || url.length > 2048) {
+    throw new HttpError("Informe uma URL HTTP(S) válida.", 400);
+  }
+  response.json(await worker({ action: "browser_fetch", url }));
+}));
+
+app.get("/api/browser/cache", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "browser_cache_stats" }));
+}));
+
+app.delete("/api/browser/cache", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "browser_cache_clear" }));
+}));
+
+app.post("/api/theology/study", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  response.json(await worker({
+    action: "theology_study", passage: body.passage, question: body.question ?? "",
+  }));
+}));
+
 app.get("/api/mcp/tools", asyncRoute(async (_request, response) => {
   response.json(await mcpClient.listTools());
 }));
@@ -1695,6 +1737,18 @@ app.use((error: unknown, _request: Request, response: Response, next: NextFuncti
 app.listen(PORT, "127.0.0.1", () => {
   console.log(`Neno API local em http://127.0.0.1:${PORT}`);
 });
+
+// The scheduler is deliberately opt-in: both the environment flag and persisted
+// policy must permit it. Each tick is bounded and never overlaps another tick.
+let schedulerTickRunning = false;
+const schedulerTimer = setInterval(() => {
+  if (schedulerTickRunning) return;
+  schedulerTickRunning = true;
+  void worker({ action: "scheduler_tick" })
+    .catch((error) => console.error("Falha no ciclo do agendador:", error))
+    .finally(() => { schedulerTickRunning = false; });
+}, 30_000);
+schedulerTimer.unref();
 
 async function shutdownMcp(): Promise<void> {
   await mcpClient.close();
