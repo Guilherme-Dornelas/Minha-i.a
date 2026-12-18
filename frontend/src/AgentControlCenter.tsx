@@ -47,11 +47,13 @@ export default function AgentControlCenter() {
     const results = await Promise.all([
       request<Skill[]>("/api/skills"), request<Task[]>("/api/tasks"),
       request<Schedule[]>("/api/schedules"), request<Agent[]>("/api/multiagents"),
-      request<Policies>("/api/system/policies"), request<McpTool[]>("/api/mcp/tools"),
+      request<Policies>("/api/system/policies"),
       request<{ entries: number; maxEntries: number }>("/api/browser/cache"),
     ]);
     setSkills(results[0]); setTasks(results[1]); setSchedules(results[2]);
-    setAgents(results[3]); setPolicies(results[4]); setMcpTools(results[5]); setCache(results[6]);
+    setAgents(results[3]); setPolicies(results[4]); setCache(results[5]);
+    try { setMcpTools(await request<McpTool[]>("/api/mcp/tools")); }
+    catch { setMcpTools([]); }
   }, []);
 
   useEffect(() => { void refresh().catch((cause) => setError(cause instanceof Error ? cause.message : "Falha ao carregar controles.")); }, [refresh]);
