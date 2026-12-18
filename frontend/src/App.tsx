@@ -741,7 +741,6 @@ function App() {
   ): Promise<string | undefined> => {
     const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
-<<<<<<< HEAD
     const normalizedHudCommand = trimmed
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -749,6 +748,7 @@ function App() {
       .replace(/[.,!?;:]/g, "")
       .replace(/\s+/g, " ")
       .trim();
+
     const openHudCommands = new Set([
       "abrir hud", "ativar hud", "mostrar hud", "iniciar hud",
       "abrir interface hud", "ativar interface hud", "mostrar interface hud",
@@ -756,13 +756,16 @@ function App() {
       "neno abra a interface hud", "abrir painel jarvis", "abrir interface jarvis",
       "modo hud", "!hud",
     ]);
+
     const closeHudCommands = new Set([
       "fechar hud", "ocultar hud", "desativar hud", "fechar interface hud",
       "neno fechar hud", "neno feche a hud", "!hud fechar",
     ]);
+
     const hudAction = openHudCommands.has(normalizedHudCommand)
       ? "open"
       : closeHudCommands.has(normalizedHudCommand) ? "close" : null;
+
     if (hudAction) {
       const response = hudAction === "open"
         ? "HUD ativada. O painel está pronto; use Esc ou o botão Fechar para retornar ao chat."
@@ -779,11 +782,10 @@ function App() {
       return response;
     }
 
-=======
     if (chatMode === "research") {
       return sendDeepResearch(trimmed);
     }
->>>>>>> 4f80c60 (Atualização 18/12)
+
     if (chatMode === "agent" && !options.forceChat) {
       return sendAgentMessage(trimmed);
     }
@@ -1676,7 +1678,7 @@ function App() {
                     onChange={(event) => {
                       setQuestion(event.target.value);
                       event.currentTarget.style.height = "auto";
-                      event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 180)}px`;
+                      event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight,  180)}px`;
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey) {
