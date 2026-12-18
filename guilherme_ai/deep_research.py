@@ -63,7 +63,7 @@ def _model_json(prompt: str, *, timeout: float, temperature: float = 0.2) -> dic
 
 
 def _fallback_queries(question: str) -> list[str]:
-    core = re.sub(r"\\s+", " ", question).strip()[:400]
+    core = re.sub(r"\s+", " ", question).strip()[:400]
     return [core, f"{core} fontes primárias evidências", f"{core} perspectivas críticas limitações"]
 
 
@@ -130,7 +130,7 @@ def run_deep_research(
     cancel_event: threading.Event | None = None,
     on_event: EventCallback | None = None,
 ) -> DeepResearchResult:
-    question = re.sub(r"\\s+", " ", question).strip()
+    question = re.sub(r"\s+", " ", question).strip()
     if not question or len(question) > 4000:
         raise ValueError("A pergunta deve ter entre 1 e 4.000 caracteres.")
     if not 1 <= max_queries <= 15 or not 1 <= max_sources <= 30 or not 1 <= max_pages <= 15:
