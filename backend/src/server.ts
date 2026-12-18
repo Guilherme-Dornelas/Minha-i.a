@@ -1187,7 +1187,7 @@ app.post("/api/research/deep", asyncRoute(async (request, response) => {
     if (!response.writableEnded) response.write(`event: timeline\\ndata: ${JSON.stringify(event)}\\n\\n`);
   });
   activeResearchJobs.set(jobId, child);
-  request.on("close", () => {
+  response.on("close", () => {
     if (!response.writableEnded && child.exitCode === null) child.kill();
   });
   try {
