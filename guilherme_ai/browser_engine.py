@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
@@ -20,6 +21,16 @@ from .config import DATABASE, WEB_FETCH_MAX_CHARS, WEB_FETCH_TIMEOUT_SECONDS
 CACHE_TTL_SECONDS = 6 * 60 * 60
 CACHE_MAX_ROWS = 500
 PDF_MAX_PAGES = 40
+
+
+@contextmanager
+def _cache_db():
+    connection = _cache_connection()
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def _cache_connection() -> sqlite3.Connection:
@@ -37,7 +48,7 @@ def _cache_connection() -> sqlite3.Connection:
 
 
 def cache_stats() -> dict[str, int]:
-    with _cache_connection() as connection:
+    with _cache_db() as connection:
         connection.execute("DELETE FROM browser_cache WHERE expires_at <= ?", (time.time(),))
         count, = connection.execute("SELECT COUNT(*) FROM browser_cache").fetchone()
         return {"entries": int(count), "maxEntries": CACHE_MAX_ROWS}
