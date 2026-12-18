@@ -1102,6 +1102,17 @@ app.post("/api/system/emergency-stop", asyncRoute(async (_request, response) => 
   }));
 }));
 
+app.get("/api/models/inventory", asyncRoute(async (_request, response) => {
+  response.json(await worker({ action: "models_inventory" }));
+}));
+
+app.post("/api/models/benchmark", asyncRoute(async (request, response) => {
+  const body = requestRecord(request.body);
+  if (typeof body.model !== "string" || !body.model.trim() || body.model.length > 200) {
+    throw new HttpError("Selecione um modelo instalado para avaliar.", 400);
+  }
+  response.json(await worker({ action: "models_benchmark", model: body.model }));
+}));
 app.get("/api/models", asyncRoute(async (_request, response) => {
   let models: string[] = [];
   let ollamaConnected = false;

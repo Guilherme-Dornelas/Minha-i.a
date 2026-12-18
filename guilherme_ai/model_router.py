@@ -5,17 +5,15 @@ No model is downloaded automatically. Routing only considers models already inst
 from __future__ import annotations
 
 import os
-import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
 import requests
 
-from .config import MODEL, MODEL_KEEP_ALIVE, OLLAMA_BASE_URL
+from .config import MODEL, OLLAMA_BASE_URL
 
 OLLAMA_TAGS_URL = f"{OLLAMA_BASE_URL}/api/tags"
-OLLAMA_SHOW_URL = f"{OLLAMA_BASE_URL}/api/show"
 
 TASKS = {"chat", "reasoning", "coding", "research", "classification", "embeddings"}
 PREFERRED_ENV = {
@@ -92,15 +90,10 @@ def route_model(
     installed = models if models is not None else discover_models()
     budget = memory_budget_bytes if memory_budget_bytes is not None else _memory_budget_bytes()
     eligible = [item for item in installed if not item.size_bytes or item.size_bytes <= budget]
-    if not eligible:
-        eligible = list(installed)
-    names = {item.name for item in installed}
     env_preference = preferred or os.environ.get(PREFERRED_ENV[normalized], "")
-    if normalized == "embeddings":
-        env_preference = preferred or os.environ.get(PREFERRED_ENV[normalized], "")
-    if env_preference and env_preference in names:
-        chosen = next(item for item in installed if item.name == env_preference)
-        reason = "Modelo preferido configurado e já instalado."
+    if env_preference and any(item.name == env_preference for item in eligible):
+        chosen = next(item for item in eligible if item.name == env_preference)
+        reason = "Modelo preferido configurado, instalado e dentro do limite estimado."
     elif normalized in {"reasoning", "coding", "research"} and eligible:
         # Prefer the largest model that fits the configured budget.
         chosen = eligible[-1]
@@ -111,7 +104,7 @@ def route_model(
         reason = "Modelo mais leve disponível para reduzir latência e consumo."
     else:
         chosen = ModelCandidate(fallback)
-        reason = "Nenhum modelo foi descoberto; usando o modelo padrão configurado."
+        reason = "Nenhum modelo instalado cabe no limite estimado; usando o modelo padrão como fallback."
     alternatives = tuple(item.name for item in reversed(eligible) if item.name != chosen.name)
     return ModelRoute(normalized, chosen.name, reason, alternatives)
 
@@ -120,12 +113,17 @@ def model_inventory(*, get: Callable[..., Any] = requests.get) -> dict[str, Any]
     started = time.perf_counter()
     try:
         models = discover_models(get=get)
+        routes = {
+            task: route_model(task, models=models).model
+            for task in TASKS
+        }
         return {
             "connected": True,
             "models": [item.__dict__ for item in models],
             "memoryBudgetBytes": _memory_budget_bytes(),
             "discoveryMs": round((time.perf_counter() - started) * 1000, 2),
             "automaticDownloads": False,
+            "routes": routes,
         }
     except (requests.RequestException, ValueError, TypeError) as error:
         return {
