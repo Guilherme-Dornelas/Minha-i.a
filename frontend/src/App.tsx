@@ -167,8 +167,35 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
+  if (!response.ok) {
+    const failure = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(failure.error || `Falha na solicitação (${response.status}).`);
+  }
+  if (response.headers.get("content-type")?.includes("text/event-stream") && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: T | undefined;
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const eventName = block.match(/^event:\s*(.+)$/m)?.[1]?.trim() ?? "message";
+        const dataLine = block.split("\n").find((line) => line.startsWith("data:"));
+        if (!dataLine) continue;
+        const data = JSON.parse(dataLine.slice(5).trim()) as Record<string, unknown>;
+        window.dispatchEvent(new CustomEvent("neno:research-timeline", { detail: { type: eventName, data } }));
+        if (eventName === "done") finalResult = data as T;
+        if (eventName === "error") throw new Error(String(data.error ?? "Falha na pesquisa."));
+      }
+      if (done) break;
+    }
+    if (!finalResult) throw new Error("A pesquisa foi encerrada sem relatório final.");
+    return finalResult;
+  }
   const body = await response.json().catch(() => ({})) as { error?: string } & T;
-  if (!response.ok) throw new Error(body.error || `Falha na solicitação (${response.status}).`);
   return body;
 }
 
@@ -207,6 +234,8 @@ function App() {
   const [agentSessionId, setAgentSessionId] = useState<number | null>(null);
   const [agentConfirmationPending, setAgentConfirmationPending] = useState(false);
   const [hudOpen, setHudOpen] = useState(false);
+  const [researchTimeline, setResearchTimeline] = useState<Array<{ type: string; status: string; message: string; query?: string; url?: string }>>([]);
+  const [researchJobId, setResearchJobId] = useState<string | null>(null);
   const [allowPrivateContext, setAllowPrivateContext] = useState(false);
   const [ocrScans, setOcrScans] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
@@ -215,6 +244,26 @@ function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [memoryText, setMemoryText] = useState("");
   const [noteText, setNoteText] = useState("");
+  useEffect(() => {
+    const handleResearchEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ type: string; data: Record<string, unknown> }>).detail;
+      if (detail.type === "started" && typeof detail.data.jobId === "string") {
+        setResearchJobId(detail.data.jobId);
+        setResearchTimeline([]);
+      } else if (detail.type === "timeline") {
+        const item = detail.data as { type?: string; status?: string; message?: string; query?: string; url?: string };
+        setResearchTimeline((current) => [...current, {
+          type: item.type ?? "event", status: item.status ?? "info",
+          message: item.message ?? "", ...(item.query ? { query: item.query } : {}),
+          ...(item.url ? { url: item.url } : {}),
+        }].slice(-60));
+      } else if (detail.type === "done" || detail.type === "error") {
+        setResearchJobId(null);
+      }
+    };
+    window.addEventListener("neno:research-timeline", handleResearchEvent);
+    return () => window.removeEventListener("neno:research-timeline", handleResearchEvent);
+  }, []);
   const [toolInput, setToolInput] = useState("2 * (3 + 4)");
   const [toolResult, setToolResult] = useState("");
   const [spreadsheetReport, setSpreadsheetReport] = useState<SheetReport | null>(null);
@@ -2182,6 +2231,14 @@ function App() {
             ? selectedModel || health?.chatModel || "Ollama"
             : "Gemini Developer API"}
           connected={provider === "ollama" && Boolean(health?.ollamaConnected)}
+          researchTimeline={researchTimeline}
+          researchActive={Boolean(researchJobId)}
+          onCancelResearch={() => {
+            if (!researchJobId) return;
+            void api(`/api/research/deep/${researchJobId}`, { method: "DELETE" })
+              .then(() => setNotice("Pesquisa cancelada."))
+              .catch((cause) => setError(cause instanceof Error ? cause.message : "Não foi possível cancelar a pesquisa."));
+          }}
         />
       </Suspense>
     </div>

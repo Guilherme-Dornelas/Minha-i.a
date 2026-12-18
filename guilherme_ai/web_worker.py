@@ -106,6 +106,19 @@ TOOL_REGISTRY = create_registry()
 def _ensure_web_schema(connection: Any) -> None:
     connection.executescript(
         """
+        CREATE TABLE IF NOT EXISTS deep_research_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'info',
+            message TEXT NOT NULL DEFAULT '',
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(job_id, sequence)
+        );
+        CREATE INDEX IF NOT EXISTS idx_deep_research_events_job
+            ON deep_research_events(job_id, sequence);
         CREATE TABLE IF NOT EXISTS diagnostic_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             event_type TEXT NOT NULL,
@@ -258,7 +271,7 @@ def _conversation_exists(connection: Any, conversation_id: int) -> Any:
     return conversation
 
 
-def _run_action(request: dict[str, Any]) -> Any:
+def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
     action = request.get("action")
     if action == "voice_listen":
         duration = request.get("durationSeconds", 7)
@@ -1168,6 +1181,39 @@ def _run_action(request: dict[str, Any]) -> Any:
                 "providers": provider_rows,
             }
 
+        if action == "deep_research_events":
+            job_id = request.get("jobId")
+            if not isinstance(job_id, str) or not job_id or len(job_id) > 100:
+                raise ValueError("Identificador da pesquisa inválido.")
+            rows = connection.execute(
+                "SELECT sequence, event_type, status, message, payload_json, created_at "
+                "FROM deep_research_events WHERE job_id = ? ORDER BY sequence",
+                (job_id,),
+            ).fetchall()
+            return [{
+                "sequence": row["sequence"], "type": row["event_type"],
+                "status": row["status"], "message": row["message"],
+                "payload": json.loads(row["payload_json"]), "createdAt": row["created_at"],
+            } for row in rows]
+
+        if action == "deep_research_event":
+            job_id = request.get("jobId")
+            event = request.get("event")
+            if not isinstance(job_id, str) or not job_id or len(job_id) > 100 or not isinstance(event, dict):
+                raise ValueError("Evento de pesquisa inválido.")
+            sequence = connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM deep_research_events WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO deep_research_events (job_id, sequence, event_type, status, message, payload_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (job_id, sequence, str(event.get("type", "event"))[:80],
+                 str(event.get("status", "info"))[:40], str(event.get("message", ""))[:1000],
+                 json.dumps(event, ensure_ascii=False)),
+            )
+            connection.commit()
+            return {"stored": True, "sequence": sequence}
+
         if action == "deep_research":
             question = request.get("question")
             conversation_id = request.get("conversationId")
@@ -1176,12 +1222,30 @@ def _run_action(request: dict[str, Any]) -> Any:
             limits = request.get("limits", {})
             if not isinstance(limits, dict):
                 raise ValueError("Limites de Deep Research inválidos.")
+            job_id = request.get("jobId")
+            def persist_research_event(event: dict[str, Any]) -> None:
+                if isinstance(job_id, str) and job_id:
+                    sequence = connection.execute(
+                        "SELECT COALESCE(MAX(sequence), 0) + 1 FROM deep_research_events WHERE job_id = ?",
+                        (job_id,),
+                    ).fetchone()[0]
+                    connection.execute(
+                        "INSERT INTO deep_research_events (job_id, sequence, event_type, status, message, payload_json) VALUES (?, ?, ?, ?, ?, ?)",
+                        (job_id, sequence, str(event.get("type", "event"))[:80],
+                         str(event.get("status", "info"))[:40], str(event.get("message", ""))[:1000],
+                         json.dumps(event, ensure_ascii=False)),
+                    )
+                    connection.commit()
+                if callable(on_event):
+                    on_event(event)
+
             result = run_deep_research(
                 question,
                 max_queries=limits.get("queries", 6),
                 max_sources=limits.get("sources", 8),
                 max_pages=limits.get("pages", 5),
                 timeout_seconds=limits.get("timeoutSeconds", 120),
+                on_event=persist_research_event,
             )
             cursor = connection.execute(
                 """
@@ -1314,6 +1378,16 @@ def main() -> None:
         request = json.loads(sys.stdin.readline())
         if not isinstance(request, dict):
             raise ValueError("Requisição inválida.")
+        if request.get("action") == "deep_research_stream":
+            request["action"] = "deep_research"
+            def emit_event(event: dict[str, Any]) -> None:
+                print(json.dumps({"type": "event", "event": event}, ensure_ascii=True), flush=True)
+            try:
+                result = _run_action(request, on_event=emit_event)
+                print(json.dumps({"type": "result", "result": result}, ensure_ascii=True), flush=True)
+            except Exception as error:
+                print(json.dumps({"type": "error", "error": str(error)}, ensure_ascii=True), flush=True)
+            return
         result = _run_action(request)
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=True))
     except (ValueError, DocumentError) as error:
