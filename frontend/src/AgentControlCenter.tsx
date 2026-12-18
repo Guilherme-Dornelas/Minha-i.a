@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, Globe, Play, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, Globe, Play, RefreshCw, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 
 type Skill = { id: number; name: string; version: string; description: string; status: string };
 type Task = { id: number; name: string; prompt: string; status: string; max_runs: number; run_count: number };
@@ -7,6 +7,8 @@ type Schedule = { id: number; task_id: number; interval_seconds: number | null; 
 type Agent = { id: number; name: string; role: string; status: string };
 type McpTool = { name: string; description?: string; inputSchema: unknown };
 type Policies = { agentAutonomyEnabled: boolean; schedulerEnabled: boolean; emergencyStop: boolean };
+type ModelInventory = { connected: boolean; models: Array<{ name: string; size_bytes: number; parameter_size: string; quantization: string }>; memoryBudgetBytes: number; discoveryMs?: number; error?: string; automaticDownloads: boolean; routes?: Record<string, string> };
+type ModelBenchmark = { model: string; completed: number; total: number; averageLatencyMs: number | null; cases: Array<{ category: string; status: string; latencyMs: number; tokensPerSecond?: number | null; error?: string }>; note: string };
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -27,6 +29,10 @@ export default function AgentControlCenter() {
   const [mcpTools, setMcpTools] = useState<McpTool[]>([]);
   const [policies, setPolicies] = useState<Policies | null>(null);
   const [cache, setCache] = useState<{ entries: number; maxEntries: number } | null>(null);
+  const [modelInventory, setModelInventory] = useState<ModelInventory | null>(null);
+  const [benchmarkModel, setBenchmarkModel] = useState("");
+  const [benchmark, setBenchmark] = useState<ModelBenchmark | null>(null);
+  const [modelBusy, setModelBusy] = useState(false);
   const [taskName, setTaskName] = useState("");
   const [taskPrompt, setTaskPrompt] = useState("");
   const [scheduleTask, setScheduleTask] = useState("");
@@ -55,6 +61,11 @@ export default function AgentControlCenter() {
     ]);
     setSkills(results[0]); setTasks(results[1]); setSchedules(results[2]);
     setAgents(results[3]); setPolicies(results[4]); setCache(results[5]);
+    try {
+      const inventory = await request<ModelInventory>("/api/models/inventory");
+      setModelInventory(inventory);
+      setBenchmarkModel((current) => current && inventory.models.some((model) => model.name === current) ? current : inventory.models[0]?.name ?? "");
+    } catch { setModelInventory(null); }
     try { setMcpTools(await request<McpTool[]>("/api/mcp/tools")); }
     catch { setMcpTools([]); }
   }, []);
@@ -76,6 +87,37 @@ export default function AgentControlCenter() {
     <div className="section-title"><h2><ShieldCheck size={17} /> Controle de agentes e automações</h2></div>
     {message && <p className="neno-control-success" role="status">{message}</p>}
     {error && <p className="neno-control-error" role="alert">{error}</p>}
+    <div className="settings-card neno-control-card">
+      <h3><Cpu size={16} /> Inteligência e modelos locais</h3>
+      <div className="settings-row">
+        <div><strong>{modelInventory?.connected ? "Ollama conectado" : "Ollama indisponível"}</strong><small>{modelInventory?.models.length ?? 0} modelo(s) instalado(s) · limite estimado: {modelInventory ? (modelInventory.memoryBudgetBytes / 1024 ** 3).toFixed(1) : "—"} GB</small></div>
+        <button className="subtle-button" disabled={busy || modelBusy} onClick={() => void refresh()}><RefreshCw size={14} /> Atualizar</button>
+      </div>
+      {modelInventory?.models.map((model) => <div className="settings-row" key={model.name}>
+        <div><strong>{model.name}</strong><small>{model.parameter_size || "Parâmetros não informados"} · {model.quantization || "quantização não informada"} · {(model.size_bytes / 1024 ** 3).toFixed(2)} GB em disco</small></div>
+      </div>)}
+      {modelInventory?.routes && <div className="neno-control-output">{Object.entries(modelInventory.routes).map(([task, model]) => <div key={task}><strong>{task}:</strong> {model}</div>)}</div>}
+      {modelInventory?.error && <p className="neno-control-error">{modelInventory.error}</p>}
+      <form className="neno-control-form neno-control-inline-form" onSubmit={async (event) => {
+        event.preventDefault(); setModelBusy(true); setError(""); setBenchmark(null);
+        try { setBenchmark(await request<ModelBenchmark>("/api/models/benchmark", { method: "POST", body: json({ model: benchmarkModel }) })); }
+        catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na avaliação do modelo."); }
+        finally { setModelBusy(false); }
+      }}>
+        <select value={benchmarkModel} onChange={(event) => setBenchmarkModel(event.target.value)} disabled={modelBusy || !modelInventory?.models.length} required>
+          {modelInventory?.models.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}
+        </select>
+        <button className="primary-button" disabled={modelBusy || !benchmarkModel}>{modelBusy ? "Avaliando…" : "Executar benchmark"}</button>
+      </form>
+      {benchmark && <div className="neno-control-output">
+        <strong>{benchmark.model} · {benchmark.completed}/{benchmark.total} testes concluídos</strong>
+        <p>Latência média: {benchmark.averageLatencyMs === null ? "—" : `${benchmark.averageLatencyMs.toFixed(0)} ms`}</p>
+        {benchmark.cases.map((test) => <div key={test.category}>{test.category}: {test.status} · {test.latencyMs.toFixed(0)} ms{test.tokensPerSecond ? ` · ${test.tokensPerSecond.toFixed(1)} tokens/s` : ""}{test.error ? ` · ${test.error}` : ""}</div>)}
+        <small>{benchmark.note}</small>
+      </div>}
+      <small className="muted-note">O benchmark só executa quando solicitado e utiliza modelos instalados. O tamanho em disco não garante RAM disponível. Nenhum modelo é baixado automaticamente.</small>
+    </div>
+
 
     <div className="settings-card neno-control-card">
       <h3><ShieldAlert size={16} /> Segurança e autonomia</h3>
