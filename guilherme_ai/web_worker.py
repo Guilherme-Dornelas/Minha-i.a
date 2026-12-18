@@ -2,6 +2,7 @@ import json
 import logging
 import sys
 import hashlib
+import hmac
 import tempfile
 from typing import Any
 import os
@@ -589,7 +590,7 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True)
             checksum = str(request.get("checksum", "")).strip()
             actual_checksum = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-            if checksum and not hashlib.compare_digest(checksum, actual_checksum):
+            if checksum and not hmac.compare_digest(checksum, actual_checksum):
                 raise ValueError("Checksum da skill inválido.")
             with tempfile.TemporaryDirectory(prefix="guilherme-skill-") as temporary:
                 if "\n" in temporary:
