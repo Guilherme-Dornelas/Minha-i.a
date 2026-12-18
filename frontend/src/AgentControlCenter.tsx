@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BookOpen, CalendarClock, Cpu, Globe, Play, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, Globe, Play, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
 
 type Skill = { id: number; name: string; version: string; description: string; status: string };
 type Task = { id: number; name: string; prompt: string; status: string; max_runs: number; run_count: number };
