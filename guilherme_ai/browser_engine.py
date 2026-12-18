@@ -157,7 +157,7 @@ def fetch_page(
     if api_key:
         scheme, host, port, _ = _validate_fetch_url(canonical)
         _resolve_public_ips(host, port)
-        endpoint = os.environ.get("FIRECRAWL_API_URL", "https://api.firecrawl.dev/v1/scrape")
+        endpoint = "https://api.firecrawl.dev/v1/scrape"
         try:
             response = requests.post(
                 endpoint, headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
