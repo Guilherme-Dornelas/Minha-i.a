@@ -241,7 +241,7 @@ def run_deep_research(
     _emit(timeline, on_event, "synthesis", "running",
           "Consolidando evidências e divergências com o modelo local.")
     evidence_text = "\n\n".join(
-        f"Fonte: {item['title']} ({item['url']})\\nConteúdo: {item['content']}"
+        f"Fonte: {item['title']} ({item['url']})\nConteúdo: {item['content']}"
         for item in evidence
     )[:80000]
     synthesis: dict[str, object] = {
