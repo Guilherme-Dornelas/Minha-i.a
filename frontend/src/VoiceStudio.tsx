@@ -53,7 +53,11 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectedVoice, setSelectedVoice] = useState(() => localStorage.getItem("guilherme-ai-voice-id") || "jarvis");
   const [audioUrl, setAudioUrl] = useState("");
-  const [audioReactive, setAudioReactive] = useState(false);\n  const [wakeEnabled, setWakeEnabled] = useState(false);\n  const [wakeStatus, setWakeStatus] = useState("Palavra de ativação desligada");\n  const [speakerLabel, setSpeakerLabel] = useState("Guilherme");\n  const [speakerStatus, setSpeakerStatus] = useState("");
+  const [audioReactive, setAudioReactive] = useState(false);
+  const [wakeEnabled, setWakeEnabled] = useState(false);
+  const [wakeStatus, setWakeStatus] = useState("Palavra de ativação desligada");
+  const [speakerLabel, setSpeakerLabel] = useState("Guilherme");
+  const [speakerStatus, setSpeakerStatus] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioUrlRef = useRef<string | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
