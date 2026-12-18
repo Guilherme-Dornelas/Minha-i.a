@@ -22,6 +22,9 @@ type HudOverlayProps = {
   provider: HudProvider;
   model: string;
   connected: boolean;
+  researchTimeline: Array<{ type: string; status: string; message: string; query?: string; url?: string }>;
+  researchActive: boolean;
+  onCancelResearch: () => void;
 };
 
 const phaseCopy: Record<HudPhase, { label: string; detail: string }> = {
@@ -38,6 +41,9 @@ export default function HudOverlay({
   provider,
   model,
   connected,
+  researchTimeline,
+  researchActive,
+  onCancelResearch,
 }: HudOverlayProps) {
   const [now, setNow] = useState(() => new Date());
 
@@ -165,6 +171,25 @@ export default function HudOverlay({
                 <span>“Neno, fechar HUD”</span>
                 <span>Ctrl + Shift + H</span>
               </div>
+            </div>
+
+            <div className="neno-hud-card">
+              <div className="neno-hud-card-kicker"><Activity size={13} /> DEEP RESEARCH · TIMELINE</div>
+              <div className="neno-hud-metric">{researchActive ? "PESQUISA EM EXECUÇÃO" : researchTimeline.length ? "ÚLTIMA PESQUISA" : "AGUARDANDO PESQUISA"}</div>
+              <div className="neno-hud-command-list" aria-live="polite">
+                {researchTimeline.length === 0
+                  ? <span>Nenhum evento de pesquisa recebido.</span>
+                  : researchTimeline.slice(-5).map((item, index) => (
+                    <span key={`${item.type}-${index}`} title={item.query ?? item.url ?? item.message}>
+                      [{item.status.toUpperCase()}] {item.message || item.type}
+                    </span>
+                  ))}
+              </div>
+              {researchActive && (
+                <button className="neno-hud-action" onClick={onCancelResearch}>
+                  <X size={14} /> CANCELAR PESQUISA
+                </button>
+              )}
             </div>
 
             <div className="neno-hud-card neno-hud-privacy-card">
