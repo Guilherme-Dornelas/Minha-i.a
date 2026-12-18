@@ -1205,7 +1205,12 @@ def mark_agent_schedule_run(
         SET last_run_at = CURRENT_TIMESTAMP,
             next_run_at = CASE
                 WHEN interval_seconds IS NOT NULL
-                THEN datetime('now', '+' || interval_seconds || ' seconds')
+                THEN datetime('now', '+' || (
+                    interval_seconds + CASE
+                        WHEN ? = 'failed' THEN MIN(backoff_seconds + 30, 3600)
+                        ELSE 0
+                    END
+                ) || ' seconds')
                 ELSE next_run_at
             END,
             attempts = attempts + 1,
@@ -1213,7 +1218,7 @@ def mark_agent_schedule_run(
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
         """,
-        (status, schedule_id),
+        (status, status, schedule_id),
     )
     connection.commit()
     schedule = get_agent_schedule(connection, schedule_id)
