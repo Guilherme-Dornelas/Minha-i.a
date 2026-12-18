@@ -1333,10 +1333,32 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 raise ValueError("Ative a skill Estudo Teológico antes de utilizá-la.")
             manifest = json.loads(skill["manifest_json"])
             instructions = str(manifest.get("instructions", ""))[:5000]
+            study_prompt = (
+                f"PASSAGEM PARA ESTUDO: {passage.strip()}\\n"
+                f"PERGUNTA DO ESTUDANTE: {question.strip() or 'Conduza uma análise exegética inicial.'}\\n\\n"
+                f"INSTRUÇÕES DA SKILL:\\n{instructions}\\n\\n"
+                "Produza um estudo didático em português. Não invente o conteúdo da passagem, "
+                "versículos, hebraico/grego, variantes, bibliografia ou citações. Se não tiver "
+                "certeza do texto bíblico exato, peça que ele seja fornecido. Diferencie "
+                "observações textuais de inferências teológicas. Não afirme ter consultado "
+                "comentários ou fontes externas. Termine com perguntas para o estudante."
+            )
+            provider = OllamaAgentProvider(model=AGENT_MODEL)
+            policy = ToolPolicy(
+                allowed_tools=("calculadora", "data_hora"), allowed_permissions=("read",),
+                max_steps=min(6, AGENT_MAX_STEPS), timeout_seconds=180,
+                require_confirmation=False, allow_network=False, allow_filesystem=False,
+                max_tool_calls=8,
+            )
+            result = AgentRunner(TOOL_REGISTRY).run_persisted(
+                study_prompt, provider, policy, connection, preset="theology",
+                model=provider.model,
+            )
             return {
                 "skill": "estudo-teologico", "passage": passage.strip(),
-                "question": question.strip(),
-                "instructions": instructions,
+                "question": question.strip(), "status": result.status,
+                "sessionId": result.session_id, "answer": result.answer,
+                "error": result.error,
                 "studyTemplate": [
                     "Delimitação e contexto", "Estrutura e gênero literário",
                     "Observações do texto", "Palavras-chave e línguas originais",
