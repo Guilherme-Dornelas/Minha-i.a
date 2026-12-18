@@ -63,8 +63,8 @@ export default function AgentControlCenter() {
     ]);
     setSkills(results[0]); setTasks(results[1]); setSchedules(results[2]);
     setAgents(results[3]); setPolicies(results[4]); setCache(results[5]);
-    try { setWindowsInfo(await request("/api/windows/capabilities")); } catch { setWindowsInfo(null); }
-    try { setWindowsList(await request("/api/windows")); } catch { setWindowsList([]); }
+    try { setWindowsInfo(await request<{ available: boolean; backend: string; allowedApps: string[]; requiresConfirmation: boolean }>("/api/windows/capabilities")); } catch { setWindowsInfo(null); }
+    try { setWindowsList(await request<Array<{ title: string; processId: number; visible: boolean }>>("/api/windows")); } catch { setWindowsList([]); }
     try { setMcpTools(await request<McpTool[]>("/api/mcp/tools")); }
     catch { setMcpTools([]); }
   }, []);
@@ -119,7 +119,7 @@ export default function AgentControlCenter() {
       <p className="muted-note">Sugestões de fatos e preferências explícitos. Nada é salvo sem sua confirmação.</p>
       <form className="neno-control-form" onSubmit={async (event) => {
         event.preventDefault(); setBusy(true); setError(""); setMemorySuggestions([]);
-        try { setMemorySuggestions(await request("/api/memory/extract", { method: "POST", body: json({ text: memoryText }) })); }
+        try { setMemorySuggestions(await request<Array<{ category: string; content: string; confidence: number; requiresConfirmation: boolean }>>("/api/memory/extract", { method: "POST", body: json({ text: memoryText }) })); }
         catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na extração."); }
         finally { setBusy(false); }
       }}>
@@ -132,7 +132,7 @@ export default function AgentControlCenter() {
       </div>)}
       <form className="neno-control-form neno-control-inline-form" onSubmit={async (event) => {
         event.preventDefault(); setBusy(true);
-        try { setMemoryResults(await request("/api/memory/retrieve", { method: "POST", body: json({ query: memoryQuery, limit: 8 }) })); }
+        try { setMemoryResults(await request<Array<{ id: number; category: string; content: string; confidence: number; score: number }>>("/api/memory/retrieve", { method: "POST", body: json({ query: memoryQuery, limit: 8 }) })); }
         catch (cause) { setError(cause instanceof Error ? cause.message : "Falha na busca de memória."); }
         finally { setBusy(false); }
       }}>
