@@ -99,6 +99,8 @@ from .tools import (
 from .voice import VoiceError, listen_once, list_system_voices, synthesize_wav_base64
 from .search_providers import configured_provider_precedence
 from .deep_research import run_deep_research
+from .model_router import model_inventory, route_model, discover_models
+from .model_evaluation import benchmark_model
 
 logger = logging.getLogger(__name__)
 TOOL_REGISTRY = create_registry()
@@ -274,6 +276,22 @@ def _conversation_exists(connection: Any, conversation_id: int) -> Any:
 
 def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
     action = request.get("action")
+    if action == "models_inventory":
+        inventory = model_inventory()
+        if inventory.get("connected"):
+            inventory["routes"] = {
+                task: route_model(task).model
+                for task in ("chat", "reasoning", "coding", "research", "classification", "embeddings")
+            }
+        return inventory
+    if action == "models_benchmark":
+        model = request.get("model")
+        if not isinstance(model, str) or not model.strip() or len(model) > 200:
+            raise ValueError("Selecione um modelo instalado para avaliar.")
+        installed = discover_models()
+        if model not in {item.name for item in installed}:
+            raise ValueError("O benchmark só pode executar modelos já instalados no Ollama.")
+        return benchmark_model(model)
     if action == "voice_listen":
         duration = request.get("durationSeconds", 7)
         if isinstance(duration, bool) or not isinstance(duration, int):
