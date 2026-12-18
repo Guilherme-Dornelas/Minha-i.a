@@ -43,6 +43,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 const VoiceStudio = lazy(() => import("./VoiceStudio"));
+const HudOverlay = lazy(() => import("./HudOverlay"));
 
 type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
@@ -205,6 +206,7 @@ function App() {
   const [allowFilesystemDelete, setAllowFilesystemDelete] = useState(false);
   const [agentSessionId, setAgentSessionId] = useState<number | null>(null);
   const [agentConfirmationPending, setAgentConfirmationPending] = useState(false);
+  const [hudOpen, setHudOpen] = useState(false);
   const [allowPrivateContext, setAllowPrivateContext] = useState(false);
   const [ocrScans, setOcrScans] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
@@ -434,6 +436,17 @@ function App() {
     messageEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
 
+  useEffect(() => {
+    const handleHudShortcut = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "h") {
+        event.preventDefault();
+        setHudOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", handleHudShortcut);
+    return () => window.removeEventListener("keydown", handleHudShortcut);
+  }, []);
+
   const loadGmailMessages = useCallback(async (
     query: string,
     pageToken?: string,
@@ -637,6 +650,43 @@ function App() {
   ): Promise<string | undefined> => {
     const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
+    const normalizedHudCommand = trimmed
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("pt-BR")
+      .replace(/[.,!?;:]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const openHudCommands = new Set([
+      "abrir hud", "ativar hud", "mostrar hud", "iniciar hud",
+      "abrir interface hud", "ativar interface hud", "mostrar interface hud",
+      "neno abrir hud", "neno abra hud", "neno abra a hud", "neno abrir a hud",
+      "neno abra a interface hud", "abrir painel jarvis", "abrir interface jarvis",
+      "modo hud", "!hud",
+    ]);
+    const closeHudCommands = new Set([
+      "fechar hud", "ocultar hud", "desativar hud", "fechar interface hud",
+      "neno fechar hud", "neno feche a hud", "!hud fechar",
+    ]);
+    const hudAction = openHudCommands.has(normalizedHudCommand)
+      ? "open"
+      : closeHudCommands.has(normalizedHudCommand) ? "close" : null;
+    if (hudAction) {
+      const response = hudAction === "open"
+        ? "HUD ativada. O painel está pronto; use Esc ou o botão Fechar para retornar ao chat."
+        : "HUD fechada. Voltamos à conversa.";
+      setHudOpen(hudAction === "open");
+      setError("");
+      setNotice(hudAction === "open" ? "HUD ativada pelo chat." : "HUD fechada pelo chat.");
+      setQuestion("");
+      setMessages((current) => [
+        ...current,
+        { id: `hud-user-${Date.now()}`, role: "user", content: trimmed },
+        { id: `hud-assistant-${Date.now() + 1}`, role: "assistant", content: response },
+      ]);
+      return response;
+    }
+
     if (chatMode === "agent" && !options.forceChat) {
       return sendAgentMessage(trimmed);
     }
@@ -2010,6 +2060,22 @@ function App() {
           )}
         </section>
       </main>
+      <Suspense fallback={null}>
+        <HudOverlay
+          isOpen={hudOpen}
+          onClose={() => setHudOpen(false)}
+          onOpenVoice={() => {
+            setHudOpen(false);
+            navigate("voice");
+          }}
+          phase={voiceBusy ? "listening" : busy ? "thinking" : "ready"}
+          provider={provider}
+          model={provider === "ollama"
+            ? selectedModel || health?.chatModel || "Ollama"
+            : "Gemini Developer API"}
+          connected={provider === "ollama" && Boolean(health?.ollamaConnected)}
+        />
+      </Suspense>
     </div>
   );
 }
