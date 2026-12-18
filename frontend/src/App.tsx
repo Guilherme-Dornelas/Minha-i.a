@@ -44,6 +44,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 const VoiceStudio = lazy(() => import("./VoiceStudio"));
 const HudOverlay = lazy(() => import("./HudOverlay"));
+const AgentControlCenter = lazy(() => import("./AgentControlCenter"));
 
 type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
@@ -2069,6 +2070,10 @@ function App() {
                     </div>
                   )}
                 </div>
+
+                <Suspense fallback={<div className="empty-card">Carregando controles de agentes…</div>}>
+                  <AgentControlCenter />
+                </Suspense>
 
                 <div className="section-title"><h2>Integrações externas</h2></div>
                 <div className="settings-card">
