@@ -841,3 +841,23 @@ button.context-pill:hover, .context-pill.context-active { color: #4b5563; backgr
   .context-pill { font-size: 8px; }
 }
 @media (max-width: 620px) { .voice-studio { padding: 24px 14px 34px; } .voice-console { padding: 17px 13px; } .voice-console-top { font-size: 8px; } .voice-orb { width: 112px; height: 112px; } .voice-orb-core { width: 59px; height: 59px; } .voice-controls { flex-direction: column; width: 100%; } .voice-main-button, .voice-select-wrap { width: 100%; } .voice-select-wrap { justify-content: center; } .voice-select-wrap select { max-width: 68%; } }
+
+.neno-agent-center { display: grid; gap: 14px; margin-top: 28px; }
+.neno-agent-center .section-title h2 { display:flex; align-items:center; gap:8px; }
+.neno-control-card { padding: 18px; margin: 0 0 12px; }
+.neno-control-card h3 { display:flex; align-items:center; gap:8px; margin:0 0 14px; font-size: 14px; }
+.neno-control-card .settings-row { gap:12px; }
+.neno-control-card .settings-row > div:first-child { min-width:0; }
+.neno-control-card .settings-row small { display:block; overflow-wrap:anywhere; }
+.neno-control-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.neno-control-actions label { display:flex; align-items:center; gap:7px; font-size:13px; }
+.neno-control-form { display:grid; gap:9px; margin:12px 0; }
+.neno-control-form input, .neno-control-form textarea, .neno-control-form select { width:100%; min-width:0; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface); color:var(--text); font:inherit; }
+.neno-control-form textarea { min-height:76px; resize:vertical; }
+.neno-control-inline-form { grid-template-columns:minmax(0,1fr) minmax(120px,auto) auto; align-items:center; }
+.neno-control-inline { display:flex; flex-wrap:wrap; gap:6px; }
+.neno-control-output { max-height:360px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border-radius:10px; background:var(--surface); color:var(--text); font-size:12px; }
+.neno-control-success, .neno-control-error { padding:10px 12px; border-radius:9px; font-size:13px; }
+.neno-control-success { background:color-mix(in srgb, #16a34a 10%, transparent); }
+.neno-control-error { background:color-mix(in srgb, #dc2626 10%, transparent); }
+@media (max-width: 680px) { .neno-control-inline-form { grid-template-columns:1fr; } .neno-control-card .settings-row { align-items:flex-start; flex-direction:column; } }

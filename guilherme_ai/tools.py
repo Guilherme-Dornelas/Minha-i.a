@@ -369,7 +369,7 @@ def _request_public_page(url: str, timeout: float) -> tuple[int, dict[str, str],
             headers={
                 "Host": host_header,
                 "User-Agent": "Neno/1.0 (local web reader)",
-                "Accept": "text/html, application/xhtml+xml, text/plain;q=0.9",
+                "Accept": "text/html, application/xhtml+xml, application/pdf, text/plain;q=0.9",
                 "Accept-Encoding": "identity",
                 "Connection": "close",
             },
@@ -404,54 +404,10 @@ def _decode_page(body: bytes, content_type: str) -> str:
 def web_fetch(
     url: str,
     *,
-    request_page: Callable[[str, float], tuple[int, dict[str, str], bytes]] = _request_public_page,
+    request_page: Callable[[str, float], tuple[int, dict[str, str], bytes]] | None = None,
 ) -> dict[str, str]:
-    if not isinstance(url, str) or not url.strip() or len(url) > 2048:
-        raise ToolError("Informe uma URL HTTP(S) válida.")
-    current_url = url.strip()
-    started_at = time.monotonic()
-
-    for redirect_count in range(WEB_FETCH_MAX_REDIRECTS + 1):
-        _, hostname, port, _ = _validate_fetch_url(current_url)
-        _resolve_public_ips(hostname, port)
-        remaining = WEB_FETCH_TIMEOUT_SECONDS - (time.monotonic() - started_at)
-        if remaining <= 0:
-            raise WebFetchError("A leitura da página excedeu o tempo limite.")
-        status, headers, body = request_page(current_url, remaining)
-        if status in {301, 302, 303, 307, 308}:
-            location = headers.get("location")
-            if not location or redirect_count == WEB_FETCH_MAX_REDIRECTS:
-                raise WebFetchError("A página excedeu o limite de redirecionamentos.")
-            current_url = urljoin(current_url, location)
-            continue
-        if status < 200 or status >= 300:
-            raise WebFetchError(f"A página respondeu com HTTP {status}.")
-        if len(body) > WEB_FETCH_MAX_BYTES:
-            raise WebFetchError("A página excede o limite de tamanho permitido.")
-
-        content_type = headers.get("content-type", "").casefold()
-        if not any(
-            content_type.startswith(allowed)
-            for allowed in ("text/html", "application/xhtml+xml", "text/plain")
-        ):
-            raise WebFetchError("A URL não retornou uma página HTML ou texto simples.")
-        text = _decode_page(body, content_type)
-        parser = _PageTextParser()
-        if content_type.startswith("text/plain"):
-            parser.text_parts = [text]
-        else:
-            parser.feed(text)
-        content = re.sub(r"\s+", " ", " ".join(parser.text_parts)).strip()
-        title = re.sub(r"\s+", " ", " ".join(parser.title_parts)).strip()
-        if not content:
-            raise WebFetchError("A página não contém texto legível.")
-        return {
-            "title": title[:300] or urlsplit(current_url).hostname or current_url,
-            "url": current_url,
-            "publishedAt": parser.published_at,
-            "content": content[:WEB_FETCH_MAX_CHARS],
-        }
-    raise WebFetchError("Não foi possível concluir a leitura da página.")
+    from .browser_engine import fetch_page
+    return fetch_page(url, request_page=request_page)
 
 
 @dataclass(frozen=True)
