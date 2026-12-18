@@ -30,6 +30,7 @@ from .config import (
     WEB_SEARCH_TIMEOUT_SECONDS,
 )
 from .time_context import current_datetime_context
+from .search_providers import SearchProviderError, search as provider_search
 from .filesystem_tools import (
     FilesystemToolError,
     MAX_FILE_BYTES,
@@ -109,6 +110,7 @@ def web_search(
     max_results: int = WEB_SEARCH_MAX_RESULTS,
     *,
     get: Callable[..., requests.Response] = requests.get,
+    provider: str | None = None,
 ) -> list[dict[str, str]]:
     normalized_query = query.strip() if isinstance(query, str) else ""
     if not normalized_query or len(normalized_query) > 500:
@@ -123,61 +125,100 @@ def web_search(
             f"{WEB_SEARCH_MAX_ALLOWED_RESULTS}."
         )
 
+    if get is not requests.get:
+        try:
+            response = get(
+                SEARXNG_SEARCH_URL,
+                params={"q": normalized_query, "format": "json"},
+                timeout=WEB_SEARCH_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.Timeout as error:
+            raise WebSearchError("A pesquisa excedeu o tempo limite.") from error
+        except requests.RequestException as error:
+            raise WebSearchError("Não foi possível conectar ao provedor de pesquisa.") from error
+        except (TypeError, ValueError) as error:
+            raise WebSearchError("O provedor de pesquisa retornou uma resposta JSON inválida.") from error
+        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+            raise WebSearchError("O provedor de pesquisa retornou um formato de resultados inválido.")
+        results: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in payload["results"]:
+            if not isinstance(item, dict):
+                continue
+            title = item.get("title")
+            url = item.get("url")
+            description = item.get("content", item.get("description", ""))
+            if not all(isinstance(value, str) for value in (title, url, description)):
+                continue
+            title = title.strip()
+            url = url.strip()
+            description = description.strip()
+            try:
+                parsed_url = urlsplit(url)
+            except ValueError:
+                continue
+            if (
+                not title
+                or not url
+                or len(url) > 2048
+                or parsed_url.scheme not in {"http", "https"}
+                or not parsed_url.hostname
+                or parsed_url.username is not None
+                or parsed_url.password is not None
+                or url in seen
+            ):
+                continue
+            seen.add(url)
+            results.append({"title": title[:300], "url": url, "description": description[:1600]})
+            if len(results) >= max_results:
+                break
+        return results
     try:
-        response = get(
-            SEARXNG_SEARCH_URL,
-            params={"q": normalized_query, "format": "json"},
+        return provider_search(
+            normalized_query,
+            max_results,
+            provider=provider,
+            timeout=WEB_SEARCH_TIMEOUT_SECONDS,
+        ).results
+    except SearchProviderError as error:
+        raise WebSearchError(str(error)) from error
+
+
+def web_search_detailed(
+    query: str,
+    max_results: int = WEB_SEARCH_MAX_RESULTS,
+    *,
+    provider: str | None = None,
+) -> dict[str, object]:
+    normalized_query = query.strip() if isinstance(query, str) else ""
+    if not normalized_query or len(normalized_query) > 500:
+        raise ToolError("A pesquisa precisa ter entre 1 e 500 caracteres.")
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or not 1 <= max_results <= WEB_SEARCH_MAX_ALLOWED_RESULTS
+    ):
+        raise ToolError(
+            f"A quantidade de resultados deve estar entre 1 e "
+            f"{WEB_SEARCH_MAX_ALLOWED_RESULTS}."
+        )
+    try:
+        execution = provider_search(
+            normalized_query,
+            max_results,
+            provider=provider,
             timeout=WEB_SEARCH_TIMEOUT_SECONDS,
         )
-        response.raise_for_status()
-        payload = response.json()
-    except requests.Timeout as error:
-        raise WebSearchError("A pesquisa no SearXNG excedeu o tempo limite.") from error
-    except requests.RequestException as error:
-        raise WebSearchError("Não foi possível conectar ao SearXNG local.") from error
-    except (TypeError, ValueError) as error:
-        raise WebSearchError("O SearXNG retornou uma resposta JSON inválida.") from error
-
-    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-        raise WebSearchError("O SearXNG retornou um formato de resultados inválido.")
-
-    results: list[dict[str, str]] = []
-    seen_urls: set[str] = set()
-    for item in payload["results"]:
-        if not isinstance(item, dict):
-            continue
-        title = item.get("title")
-        url = item.get("url")
-        description = item.get("content", item.get("description", ""))
-        if not all(isinstance(value, str) for value in (title, url, description)):
-            continue
-        title = title.strip()
-        url = url.strip()
-        description = description.strip()
-        try:
-            parsed_url = urlsplit(url)
-        except ValueError:
-            continue
-        if (
-            not title
-            or not url
-            or len(url) > 2048
-            or parsed_url.scheme not in {"http", "https"}
-            or not parsed_url.hostname
-            or parsed_url.username is not None
-            or parsed_url.password is not None
-            or url in seen_urls
-        ):
-            continue
-        seen_urls.add(url)
-        results.append({
-            "title": title[:300],
-            "url": url,
-            "description": description[:1600],
-        })
-        if len(results) >= max_results:
-            break
-    return results
+        return {
+            "provider": execution.provider,
+            "fallback": execution.fallback,
+            "attempted": list(execution.attempted),
+            "results": execution.results,
+        }
+    except SearchProviderError as error:
+        raise WebSearchError(str(error)) from error
 
 
 class _PageTextParser(HTMLParser):
@@ -617,7 +658,7 @@ def create_registry() -> ToolRegistry:
     ))
     registry.register(Tool(
         "web_search",
-        "Pesquisa informações atuais usando o SearXNG local.",
+        "Pesquisa informações atuais em provedores web configurados.",
         lambda value: (
             web_search(str(value.get("query", "")), value["maxResults"])
             if isinstance(value, dict) and "maxResults" in value

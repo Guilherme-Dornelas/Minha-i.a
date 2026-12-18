@@ -4,6 +4,7 @@ import sys
 import hashlib
 import tempfile
 from typing import Any
+import os
 
 from .assistant import (
     AssistantError,
@@ -92,8 +93,11 @@ from .tools import (
     extract_authorized_filename,
     web_fetch,
     web_search,
+    web_search_detailed,
 )
 from .voice import VoiceError, listen_once, list_system_voices, synthesize_wav_base64
+from .search_providers import configured_provider_precedence
+from .deep_research import run_deep_research
 
 logger = logging.getLogger(__name__)
 TOOL_REGISTRY = create_registry()
@@ -132,6 +136,15 @@ def _ensure_web_schema(connection: Any) -> None:
             id INTEGER PRIMARY KEY CHECK(id = 1),
             encrypted_payload TEXT NOT NULL,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS deep_research_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER,
+            question TEXT NOT NULL,
+            report_json TEXT NOT NULL,
+            sources_json TEXT NOT NULL DEFAULT '[]',
+            timeline_json TEXT NOT NULL DEFAULT '[]',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
         """
     )
@@ -1132,6 +1145,115 @@ def _run_action(request: dict[str, Any]) -> Any:
             if not remove_document(connection, document_id):
                 raise ValueError("Documento não encontrado.")
             return {"removed": True}
+
+        if action == "search_providers":
+            key_names = {
+                "tavily": "TAVILY_API_KEY",
+                "you": "YOUDOTCOM_API_KEY",
+                "serply": "SERPLY_API_KEY",
+                "firecrawl": "FIRECRAWL_API_KEY",
+            }
+            provider_rows = []
+            for provider in ("tavily", "you", "serply", "firecrawl", "duckduckgo"):
+                configured = provider in {"you", "duckduckgo"}
+                if provider in key_names:
+                    configured = bool(os.environ.get(key_names[provider], "").strip())
+                provider_rows.append({
+                    "id": provider,
+                    "configured": configured,
+                    "requiresKey": provider not in {"you", "duckduckgo"},
+                })
+            return {
+                "precedence": list(configured_provider_precedence()),
+                "providers": provider_rows,
+            }
+
+        if action == "deep_research":
+            question = request.get("question")
+            conversation_id = request.get("conversationId")
+            if not isinstance(question, str):
+                raise ValueError("Pergunta de Deep Research inválida.")
+            limits = request.get("limits", {})
+            if not isinstance(limits, dict):
+                raise ValueError("Limites de Deep Research inválidos.")
+            result = run_deep_research(
+                question,
+                max_queries=limits.get("queries", 6),
+                max_sources=limits.get("sources", 8),
+                max_pages=limits.get("pages", 5),
+                timeout_seconds=limits.get("timeoutSeconds", 120),
+            )
+            cursor = connection.execute(
+                """
+                INSERT INTO deep_research_reports
+                    (conversation_id, question, report_json, sources_json, timeline_json)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    conversation_id if isinstance(conversation_id, int) else None,
+                    question,
+                    json.dumps(result.report, ensure_ascii=False),
+                    json.dumps(result.sources, ensure_ascii=False),
+                    json.dumps(result.timeline, ensure_ascii=False),
+                ),
+            )
+            connection.commit()
+            record_agent_audit(
+                connection,
+                session_id=None,
+                event_type="deep_research",
+                status="completed",
+                details={
+                    "reportId": cursor.lastrowid,
+                    "sourceCount": len(result.sources),
+                    "timelineEvents": len(result.timeline),
+                },
+            )
+            return {
+                "reportId": cursor.lastrowid,
+                "report": result.report,
+                "sources": result.sources,
+                "timeline": result.timeline,
+            }
+
+        if action == "search_web":
+            query = request.get("query")
+            provider = request.get("provider")
+            max_results = request.get("maxResults", 5)
+            if not isinstance(query, str):
+                raise ValueError("Consulta de pesquisa inválida.")
+            if provider is not None and not isinstance(provider, str):
+                raise ValueError("Provedor de pesquisa inválido.")
+            if isinstance(max_results, bool) or not isinstance(max_results, int):
+                raise ValueError("Quantidade de resultados inválida.")
+            try:
+                result = web_search_detailed(
+                    query,
+                    max_results,
+                    provider=provider or None,
+                )
+                record_agent_audit(
+                    connection,
+                    session_id=None,
+                    event_type="web_search",
+                    status="completed",
+                    details={
+                        "provider": result["provider"],
+                        "fallback": result["fallback"],
+                        "attempted": result["attempted"],
+                        "resultCount": len(result["results"]),
+                    },
+                )
+                return result
+            except (ToolError, WebSearchError) as error:
+                record_agent_audit(
+                    connection,
+                    session_id=None,
+                    event_type="web_search",
+                    status="error",
+                    details={"error": str(error)},
+                )
+                raise ValueError(str(error)) from error
 
         if action == "execute_tool":
             name = request.get("name")

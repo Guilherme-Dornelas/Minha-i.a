@@ -81,7 +81,7 @@ class WebSearchTests(unittest.TestCase):
     def test_search_reports_timeout_connection_and_invalid_json(self):
         for failure, expected in (
             (requests.Timeout("timeout"), "excedeu o tempo limite"),
-            (requests.ConnectionError("offline"), "conectar ao SearXNG"),
+            (requests.ConnectionError("offline"), "conectar ao provedor"),
         ):
             with self.subTest(failure=failure):
                 with self.assertRaisesRegex(WebSearchError, expected):

@@ -452,7 +452,7 @@ app.get("/api/health", asyncRoute(async (_request, response) => {
   let ollamaConnected = false;
   let ollamaError: string | null = null;
   try {
-    const tags = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    const tags = await fetch(`${OLLAMA_HOST}/api/tags`, { signal: AbortSignal.timeout(5000) });
     if (tags.ok) {
       const body = await tags.json() as { models?: Array<{ name?: string }> };
       models = (body.models ?? []).flatMap((model) => model.name ? [model.name] : []);
@@ -1032,7 +1032,7 @@ app.get("/api/models", asyncRoute(async (_request, response) => {
   let ollamaError: string | null = null;
   try {
     const tags = await fetch(`${OLLAMA_HOST}/api/tags`, {
-      signal: AbortSignal.timeout(2_000),
+      signal: AbortSignal.timeout(5_000),
     });
     if (tags.ok) {
       const body = await tags.json() as { models?: Array<{ name?: string }> };
@@ -1073,6 +1073,55 @@ app.get("/api/models", asyncRoute(async (_request, response) => {
       },
     ],
   });
+}));
+
+app.get("/api/search/providers", asyncRoute(async (_request, response) => {
+  response.json(await worker({
+    action: "search_providers",
+  }));
+}));
+
+app.post("/api/search", asyncRoute(async (request, response) => {
+  const query = request.body?.query;
+  const provider = request.body?.provider;
+  const maxResults = request.body?.maxResults ?? 5;
+  if (typeof query !== "string" || !query.trim() || query.length > 500) {
+    throw new HttpError("A consulta de pesquisa deve ter entre 1 e 500 caracteres.", 400);
+  }
+  if (
+    typeof maxResults !== "number"
+    || !Number.isInteger(maxResults)
+    || maxResults < 1
+    || maxResults > 10
+  ) {
+    throw new HttpError("A quantidade de resultados deve estar entre 1 e 10.", 400);
+  }
+  if (provider !== undefined && typeof provider !== "string") {
+    throw new HttpError("Provedor de pesquisa inválido.", 400);
+  }
+  response.json(await worker({
+    action: "search_web",
+    query,
+    provider,
+    maxResults,
+  }));
+}));
+
+app.post("/api/research/deep", asyncRoute(async (request, response) => {
+  const question = request.body?.question;
+  const limits = request.body?.limits;
+  if (typeof question !== "string" || !question.trim() || question.length > 4000) {
+    throw new HttpError("A pergunta deve ter entre 1 e 4.000 caracteres.", 400);
+  }
+  if (limits !== undefined && (!limits || typeof limits !== "object" || Array.isArray(limits))) {
+    throw new HttpError("Limites de Deep Research inválidos.", 400);
+  }
+  response.json(await worker({
+    action: "deep_research",
+    question,
+    conversationId: request.body?.conversationId,
+    limits: limits ?? {},
+  }));
 }));
 
 app.delete("/api/conversations/:id", asyncRoute(async (request, response) => {

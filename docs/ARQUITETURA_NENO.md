@@ -1,6 +1,6 @@
 # Arquitetura do Neno
 
-A aplicação preserva uma execução local com React/TypeScript, API Node/Express, workers Python curtos, SQLite, Ollama e SearXNG. A pesquisa web é uma capacidade opcional: indisponibilidade do SearXNG deve ser isolada do fluxo de conversa, permitindo que o provedor de chat responda sem fontes atuais e informe claramente que não houve pesquisa. O projeto não exige serviço vetorial ou plataforma de agentes adicional. Essa escolha mantém os recursos instalados sob demanda e evita processos ociosos, com o custo de inicializar um worker para cada ação.
+A aplicação preserva uma execução local com React/TypeScript, API Node/Express, workers Python curtos, SQLite e Ollama. A pesquisa web é opcional e usa um roteador de provedores Tavily, You.com, Serply, Firecrawl e DuckDuckGo. O SearXNG permanece apenas como compatibilidade legada de ferramentas que forneçam uma implementação customizada, não como dependência obrigatória. O projeto não exige serviço vetorial ou plataforma de agentes adicional.
 
 ## Fluxo do chat e das fontes
 

@@ -47,7 +47,7 @@ const HudOverlay = lazy(() => import("./HudOverlay"));
 
 type Page = "chat" | "voice" | "library" | "memories" | "notes" | "tools" | "settings" | "email";
 type ChatProvider = "ollama" | "gemini";
-type ChatMode = "chat" | "agent";
+type ChatMode = "chat" | "agent" | "research";
 type WebSource = {
   title: string;
   url: string;
@@ -643,6 +643,97 @@ function App() {
     }
   };
 
+  const sendDeepResearch = async (value: string): Promise<string | undefined> => {
+    const trimmed = value.trim();
+    if (!trimmed || busy || !conversationId) return;
+    setError("");
+    setNotice("");
+    setQuestion("");
+    setBusy(true);
+    const userMessage: Message = { id: `research-user-${Date.now()}`, role: "user", content: trimmed };
+    const assistantId = `research-assistant-${Date.now()}`;
+    setMessages((current) => [
+      ...current,
+      userMessage,
+      { id: assistantId, role: "assistant", content: "", loading: true },
+    ]);
+    try {
+      const result = await api<{
+        reportId: number;
+        report: {
+          perguntaOriginal: string;
+          objetivo: string;
+          metodologia: { consultas: string[]; provedor: string | null; fallback: boolean; paginasLidas: number };
+          resumoExecutivo: string;
+          desenvolvimento: string;
+          evidencias: string[] | string;
+          divergencias: string[] | string;
+          limitacoes: string;
+          conclusoes: string[] | string;
+          fontes: Array<{ titulo: string; url: string; data: string }>;
+        };
+        sources: WebSource[];
+        timeline: Array<{ type: string; status: string; message: string }>;
+      }>("/api/research/deep", {
+        method: "POST",
+        body: JSON.stringify({
+          question: trimmed,
+          conversationId,
+          limits: { queries: 6, sources: 8, pages: 5, timeoutSeconds: 120 },
+        }),
+      });
+      const asList = (value: string[] | string): string =>
+        Array.isArray(value) ? value.map((item) => `- ${item}`).join("\n") : value;
+      const sources = result.report.fontes.map((source, index) =>
+        `[${index + 1}] [${source.titulo}](${source.url})${source.data ? ` — ${source.data}` : ""}`
+      ).join("\n");
+      const answer = [
+        `# Relatório de Deep Research`,
+        `## Pergunta original`,
+        result.report.perguntaOriginal,
+        `## Objetivo`,
+        result.report.objetivo,
+        `## Resumo executivo`,
+        result.report.resumoExecutivo,
+        `## Desenvolvimento`,
+        result.report.desenvolvimento || "Nenhuma síntese adicional foi fornecida.",
+        `## Evidências`,
+        asList(result.report.evidencias),
+        `## Divergências`,
+        asList(result.report.divergencias),
+        `## Limitações`,
+        result.report.limitacoes,
+        `## Conclusões`,
+        asList(result.report.conclusoes),
+        `## Metodologia`,
+        `- Consultas: ${result.report.metodologia.consultas.join("; ")}`,
+        `- Provedor: ${result.report.metodologia.provedor ?? "não disponível"}`,
+        `- Fallback: ${result.report.metodologia.fallback ? "sim" : "não"}`,
+        `- Páginas lidas: ${result.report.metodologia.paginasLidas}`,
+        `## Fontes`,
+        sources || "Nenhuma fonte rastreável foi obtida.",
+      ].join("\n\n");
+      setMessages((current) => current.map((message) =>
+        message.id === assistantId
+          ? {
+              ...message,
+              content: answer,
+              loading: false,
+              webSources: result.sources,
+            }
+          : message
+      ));
+      setNotice(`Deep Research concluída com ${result.sources.length} fontes.`);
+      return answer;
+    } catch (cause) {
+      setMessages((current) => current.filter((message) => message.id !== assistantId));
+      setError(cause instanceof Error ? cause.message : "Falha ao executar Deep Research.");
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendMessage = async (
     value: string,
     gmailMessageId?: string,
@@ -650,6 +741,7 @@ function App() {
   ): Promise<string | undefined> => {
     const trimmed = value.trim() || (imageAttachments.length ? "Analise esta imagem." : "");
     if (!trimmed || busy || !conversationId) return;
+<<<<<<< HEAD
     const normalizedHudCommand = trimmed
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -687,6 +779,11 @@ function App() {
       return response;
     }
 
+=======
+    if (chatMode === "research") {
+      return sendDeepResearch(trimmed);
+    }
+>>>>>>> 4f80c60 (Atualização 18/12)
     if (chatMode === "agent" && !options.forceChat) {
       return sendAgentMessage(trimmed);
     }
@@ -1645,11 +1742,20 @@ function App() {
                         <Sparkles size={14} />
                         <select
                           value={chatMode}
-                          onChange={(event) => setChatMode(event.target.value === "agent" ? "agent" : "chat")}
+                          onChange={(event) =>
+                            setChatMode(
+                              event.target.value === "agent"
+                                ? "agent"
+                                : event.target.value === "research"
+                                  ? "research"
+                                  : "chat",
+                            )
+                          }
                           aria-label="Modo da conversa"
                         >
                           <option value="chat">Chat</option>
                           <option value="agent">Agente</option>
+                          <option value="research">Deep Research</option>
                         </select>
                         <ChevronDown size={13} />
                       </label>
