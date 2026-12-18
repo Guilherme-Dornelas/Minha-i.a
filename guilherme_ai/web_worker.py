@@ -97,6 +97,9 @@ from .tools import (
     web_search_detailed,
 )
 from .voice import VoiceError, listen_once, list_system_voices, synthesize_wav_base64
+from .speaker_identity import enroll as enroll_speaker, identify as identify_speaker, list_profiles as list_speaker_profiles, delete_profile as delete_speaker_profile
+from .windows_control import capabilities as windows_capabilities, list_windows as windows_list_windows, launch_app as windows_launch_app, focus_window as windows_focus_window
+from .memory_intelligence import extract_explicit_memories, remember_confirmed, retrieve_ranked
 from .search_providers import configured_provider_precedence
 from .deep_research import run_deep_research
 
@@ -274,6 +277,74 @@ def _conversation_exists(connection: Any, conversation_id: int) -> Any:
 
 def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
     action = request.get("action")
+    if action == "voice_wakeword_listen":
+        text = listen_once(duration_seconds=2)
+        normalized = " ".join(text.casefold().split())
+        activated = any(word in normalized for word in ("neno", "nêno", "ei neno", "ok neno"))
+        return {"text": text, "activated": activated, "scope": "interface_aberta"}
+    if action == "speaker_enroll":
+        label = request.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 80:
+            raise ValueError("Informe um nome de perfil vocal válido.")
+        try:
+            import sounddevice as sd
+            import numpy as np
+            import wave
+        except ImportError as error:
+            raise RuntimeError("Captura de áudio opcional ausente; instale requirements-voice.txt.") from error
+        audio = sd.rec(5 * 16000, samplerate=16000, channels=1, dtype="int16")
+        sd.wait()
+        descriptor, path = tempfile.mkstemp(prefix="neno-speaker-", suffix=".wav")
+        os.close(descriptor)
+        try:
+            with wave.open(path, "wb") as output:
+                output.setnchannels(1); output.setsampwidth(2); output.setframerate(16000); output.writeframes(audio.tobytes())
+            return enroll_speaker(label, path)
+        finally:
+            try: os.unlink(path)
+            except OSError: pass
+    if action == "speaker_identify":
+        try:
+            import sounddevice as sd
+            import wave
+        except ImportError as error:
+            raise RuntimeError("Captura de áudio opcional ausente; instale requirements-voice.txt.") from error
+        audio = sd.rec(5 * 16000, samplerate=16000, channels=1, dtype="int16")
+        sd.wait()
+        descriptor, path = tempfile.mkstemp(prefix="neno-speaker-", suffix=".wav")
+        os.close(descriptor)
+        try:
+            with wave.open(path, "wb") as output:
+                output.setnchannels(1); output.setsampwidth(2); output.setframerate(16000); output.writeframes(audio.tobytes())
+            return identify_speaker(path)
+        finally:
+            try: os.unlink(path)
+            except OSError: pass
+    if action == "speaker_profiles":
+        return list_speaker_profiles()
+    if action == "speaker_delete":
+        label = request.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("Perfil vocal inválido.")
+        return {"deleted": delete_speaker_profile(label)}
+    if action == "windows_capabilities":
+        return windows_capabilities()
+    if action == "windows_list":
+        return windows_list_windows()
+    if action == "windows_launch":
+        return windows_launch_app(str(request.get("app", "")), confirmed=request.get("confirmed") is True)
+    if action == "windows_focus":
+        return windows_focus_window(str(request.get("titleContains", "")), confirmed=request.get("confirmed") is True)
+    if action == "memory_extract":
+        return extract_explicit_memories(request.get("text", ""))
+    if action == "memory_remember_confirmed":
+        content = request.get("content")
+        category = request.get("category", "user")
+        if not isinstance(content, str) or not isinstance(category, str):
+            raise ValueError("Memória inválida.")
+        return remember_confirmed(connection, content, category)
+    if action == "memory_retrieve_ranked":
+        return retrieve_ranked(connection, str(request.get("query", "")), int(request.get("limit", 8)))
     if action == "voice_listen":
         duration = request.get("durationSeconds", 7)
         if isinstance(duration, bool) or not isinstance(duration, int):
@@ -797,6 +868,7 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             return dict(connection.execute("SELECT * FROM agent_agents WHERE id=?", (agent_id,)).fetchone())
 
         if action == "multiagent_orchestrate":
+            from concurrent.futures import ThreadPoolExecutor, as_completed
             question = request.get("question")
             if not isinstance(question, str) or not question.strip() or len(question) > 4000:
                 raise ValueError("A pergunta para os agentes é inválida.")
@@ -807,7 +879,6 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             ).fetchall()
             if not agents:
                 raise ValueError("Não há agentes ativos. Ative ao menos um agente da equipe.")
-            provider = OllamaAgentProvider(model=AGENT_MODEL)
             policy = ToolPolicy(
                 allowed_tools=("calculadora", "data_hora"),
                 allowed_permissions=("read",), max_steps=min(8, AGENT_MAX_STEPS),
@@ -815,42 +886,56 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 require_confirmation=False, allow_network=False,
                 allow_filesystem=False, max_tool_calls=12,
             )
-            runner = AgentRunner(TOOL_REGISTRY)
+            def execute_agent(agent):
+                agent_connection = connect_database()
+                try:
+                    provider = OllamaAgentProvider(model=AGENT_MODEL, timeout_seconds=min(180, AGENT_MAX_DURATION_SECONDS))
+                    role_prompt = (
+                        f"Você integra uma equipe de análise. Seu papel é: {agent['role']}. "
+                        "Analise a questão apenas sob essa perspectiva. Diferencie fatos, "
+                        "inferências e dúvidas. Não alegue ter consultado fontes externas. "
+                        f"Questão: {question.strip()}"
+                    )
+                    result = AgentRunner(TOOL_REGISTRY).run_persisted(
+                        role_prompt, provider, policy, agent_connection,
+                        preset=str(agent["preset"]), model=provider.model,
+                    )
+                    return {
+                        "agentId": int(agent["id"]), "name": str(agent["name"]),
+                        "role": str(agent["role"]), "status": result.status,
+                        "sessionId": result.session_id, "answer": result.answer,
+                        "steps": len(result.steps), "error": result.error,
+                    }
+                except Exception as error:
+                    return {"agentId":int(agent["id"]),"name":str(agent["name"]),
+                            "role":str(agent["role"]),"status":"failed","answer":"",
+                            "steps":0,"error":str(error)[:500]}
+                finally:
+                    agent_connection.close()
             perspectives = []
-            for agent in agents:
-                role_prompt = (
-                    f"Você integra uma equipe de análise. Seu papel é: {agent['role']}. "
-                    "Analise a questão apenas sob essa perspectiva. Diferencie fatos, "
-                    "inferências e dúvidas. Não alegue ter consultado fontes externas. "
-                    f"Questão: {question.strip()}"
-                )
-                result = runner.run_persisted(
-                    role_prompt, provider, policy, connection,
-                    preset=str(agent["preset"]), model=provider.model,
-                )
-                perspectives.append({
-                    "agentId": int(agent["id"]), "name": str(agent["name"]),
-                    "role": str(agent["role"]), "status": result.status,
-                    "sessionId": result.session_id, "answer": result.answer,
-                    "steps": len(result.steps), "error": result.error,
-                })
-                record_agent_message(
-                    connection, parent_session_id=None, target_session_id=result.session_id,
-                    sender_agent_id=None, receiver_agent_id=int(agent["id"]),
-                    message_type="analysis", content=result.answer[:4000], depth=1,
-                )
+            with ThreadPoolExecutor(max_workers=min(3, len(agents)), thread_name_prefix="neno-agent") as pool:
+                futures = [pool.submit(execute_agent, agent) for agent in agents]
+                for future in as_completed(futures):
+                    perspectives.append(future.result())
+            perspectives.sort(key=lambda item: item["agentId"])
+            for item in perspectives:
+                if item.get("sessionId"):
+                    record_agent_message(
+                        connection, parent_session_id=None, target_session_id=item["sessionId"],
+                        sender_agent_id=None, receiver_agent_id=item["agentId"],
+                        message_type="analysis", content=str(item.get("answer",""))[:4000], depth=1,
+                    )
             successful = [item for item in perspectives if item["status"] == "completed" and item["answer"]]
             combined = "\\n\\n".join(
                 f"### {item['name']} — {item['role']}\\n{item['answer']}" for item in successful
             )
             word_count = sum(len(str(item["answer"]).split()) for item in successful)
-            citation_count = sum(len(__import__("re").findall(r"https?://\\S+", str(item["answer"]))) for item in successful)
             evaluation = {
                 "agentsRequested": len(agents), "agentsCompleted": len(successful),
-                "wordCount": word_count, "urlReferences": citation_count,
-                "coverageScore": min(100, round(word_count / max(1, len(successful)) * 1.5)),
-                "limitations": ["Perspectivas executadas sequencialmente no mesmo modelo local.",
-                                "Pontuação é heurística; não representa verificação factual independente."]
+                "wordCount": word_count, "execution": "parallel",
+                "limitations": ["Agentes compartilham o mesmo modelo local e recursos de hardware.",
+                                "Paralelismo pode aumentar latência e uso de RAM.",
+                                "A avaliação não representa verificação factual independente."]
             }
             record_agent_audit(connection, session_id=None, event_type="multiagent_orchestration",
                 status="completed" if successful else "failed",
