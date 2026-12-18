@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Activity, LoaderCircle, Mic, MicOff, Radio, Volume2, VolumeX } from "lucide-react";
+import { Activity, LoaderCircle, Mic, MicOff, Radio, Volume2, VolumeX, ShieldCheck, UserRound } from "lucide-react";
 
 type VoiceOption = { id: string; name: string; languages: string[] };
 type VoicePhase = "idle" | "listening" | "thinking" | "preparing" | "speaking" | "error";
@@ -53,7 +53,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectedVoice, setSelectedVoice] = useState(() => localStorage.getItem("guilherme-ai-voice-id") || "jarvis");
   const [audioUrl, setAudioUrl] = useState("");
-  const [audioReactive, setAudioReactive] = useState(false);
+  const [audioReactive, setAudioReactive] = useState(false);\n  const [wakeEnabled, setWakeEnabled] = useState(false);\n  const [wakeStatus, setWakeStatus] = useState("Palavra de ativação desligada");\n  const [speakerLabel, setSpeakerLabel] = useState("Guilherme");\n  const [speakerStatus, setSpeakerStatus] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioUrlRef = useRef<string | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -248,6 +248,53 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
     }
   };
 
+  useEffect(() => {
+    if (!wakeEnabled || busy || phase !== "idle") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const response = await fetch("/api/voice/wakeword/listen", { method: "POST" });
+        const result = await response.json() as { text?: string; activated?: boolean; error?: string };
+        if (!response.ok) throw new Error(result.error || "Falha no reconhecimento da palavra de ativação.");
+        if (cancelled) return;
+        if (result.activated) {
+          setWakeStatus("Palavra de ativação reconhecida");
+          setWakeEnabled(false);
+          window.setTimeout(() => { if (!cancelled) void startTurn(); }, 150);
+          return;
+        }
+        setWakeStatus(result.text ? `Ouvindo… (${result.text})` : "Aguardando “Neno”…");
+      } catch (cause) {
+        if (!cancelled) setWakeStatus(cause instanceof Error ? cause.message : "Falha na escuta local.");
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), 250);
+    };
+    void poll();
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [wakeEnabled, busy, phase]);
+
+  const enrollSpeaker = async () => {
+    setSpeakerStatus("Gravando amostra local de cinco segundos…");
+    try {
+      const response = await fetch("/api/voice/speakers/enroll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: speakerLabel }) });
+      const result = await response.json() as { status?: string; samples?: number; error?: string };
+      if (!response.ok) throw new Error(result.error || "Falha no cadastro vocal.");
+      setSpeakerStatus(`Perfil ${speakerLabel} cadastrado · ${result.samples} amostra(s).`);
+    } catch (cause) { setSpeakerStatus(cause instanceof Error ? cause.message : "Falha no cadastro vocal."); }
+  };
+
+  const identifySpeaker = async () => {
+    setSpeakerStatus("Analisando amostra vocal local…");
+    try {
+      const response = await fetch("/api/voice/speakers/identify", { method: "POST" });
+      const result = await response.json() as { identified?: boolean; label?: string | null; score?: number; warning?: string; error?: string };
+      if (!response.ok) throw new Error(result.error || "Falha na identificação vocal.");
+      setSpeakerStatus(result.identified ? `Correspondência: ${result.label} · confiança aproximada ${Math.round((result.score || 0) * 100)}%.` : "Nenhum perfil reconhecido com confiança suficiente.");
+    } catch (cause) { setSpeakerStatus(cause instanceof Error ? cause.message : "Falha na identificação vocal."); }
+  };
+
   const handleAudioEnded = () => setPhase("idle");
   const handleVoiceChange = (value: string) => {
     setSelectedVoice(value);
@@ -276,6 +323,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
             {phase === "listening" ? <MicOff size={19} /> : phase === "speaking" ? <VolumeX size={19} /> : phase === "thinking" || phase === "preparing" ? <LoaderCircle className="spin" size={19} /> : <Mic size={19} />}
             <span>{phase === "speaking" ? "Interromper fala" : phase === "listening" ? "Capturando voz…" : active ? "Aguarde…" : "Falar com Neno"}</span>
           </button>
+          <button className="subtle-button" onClick={() => { setWakeEnabled((value) => !value); setWakeStatus(wakeEnabled ? "Palavra de ativação desligada" : "Aguardando “Neno”…"); }} disabled={busy || active}>{wakeEnabled ? "Desativar “Neno”" : "Ativar “Neno”"}</button>
           <label className="voice-select-wrap"><Volume2 size={15} /><span>Voz</span>
             <select value={selectedVoice} onChange={(event) => handleVoiceChange(event.target.value)} disabled={active} aria-label="Voz da assistente">
               <option value="jarvis">Neno · perfil principal</option>
@@ -283,7 +331,18 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
             </select>
           </label>
         </div>
-        <p className="voice-privacy-note">A captura e a transcrição com Vosk são locais. A síntese usa Piper Cadu quando runtime e modelo estão instalados e, caso contrário, pyttsx3. A resposta usa o provedor selecionado; com Gemini, a pergunta vai à nuvem sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.</p>
+        <div className="voice-turn-card">
+        <div><small>IDENTIFICAÇÃO VOCAL LOCAL (OPCIONAL)</small>
+          <div className="voice-controls">
+            <input value={speakerLabel} onChange={(event) => setSpeakerLabel(event.target.value)} maxLength={80} aria-label="Nome do perfil vocal" />
+            <button className="subtle-button" onClick={() => void enrollSpeaker()} disabled={!speakerLabel.trim() || busy || active}><UserRound size={14} /> Cadastrar voz (5s)</button>
+            <button className="subtle-button" onClick={() => void identifySpeaker()} disabled={busy || active}><ShieldCheck size={14} /> Identificar (5s)</button>
+          </div>
+          {speakerStatus && <p>{speakerStatus}</p>}
+          <small>Identificação probabilística, não é autenticação e não deve autorizar ações sensíveis.</small>
+        </div>
+      </div>
+      <p className="voice-privacy-note">A captura e a transcrição com Vosk são locais. A palavra de ativação funciona enquanto esta tela permanece aberta; não é um serviço de escuta global do Windows. A síntese usa Piper Cadu quando runtime e modelo estão instalados e, caso contrário, pyttsx3. A resposta usa o provedor selecionado; com Gemini, a pergunta vai à nuvem sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.</p>
       </div>
 
       {(transcript || answer || error) && (
