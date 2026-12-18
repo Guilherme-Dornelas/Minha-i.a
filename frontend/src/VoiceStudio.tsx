@@ -266,7 +266,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
         if (result.activated) {
           setWakeStatus("Palavra de ativação reconhecida");
           setWakeEnabled(false);
-          window.setTimeout(() => { if (!cancelled) void startTurn(); }, 150);
+          window.setTimeout(() => { void startTurn(); }, 150);
           return;
         }
         setWakeStatus(result.text ? `Ouvindo… (${result.text})` : "Aguardando “Neno”…");
@@ -349,6 +349,7 @@ export default function VoiceStudio({ busy, onListen, onReply, onSynthesize }: P
       <p className="voice-privacy-note">A captura e a transcrição com Vosk são locais. A palavra de ativação funciona enquanto esta tela permanece aberta; não é um serviço de escuta global do Windows. A síntese usa Piper Cadu quando runtime e modelo estão instalados e, caso contrário, pyttsx3. A resposta usa o provedor selecionado; com Gemini, a pergunta vai à nuvem sem histórico privado, biblioteca, memórias ou anexos pendentes. Cada captura dura até 7 segundos.</p>
       </div>
 
+      {wakeEnabled && <p className="voice-privacy-note" role="status">{wakeStatus}</p>}
       {(transcript || answer || error) && (
         <div className="voice-turn-card" aria-live="polite">
           {transcript && <div><small>VOCÊ</small><p>{transcript}</p></div>}
