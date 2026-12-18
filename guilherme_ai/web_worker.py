@@ -731,6 +731,24 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             )
             return _serialize_agent_result(result)
 
+        if action == "scheduler_tick":
+            policies = get_system_policies(connection)
+            if policies["emergencyStop"] or not AGENT_AUTONOMY_ENABLED or not policies["schedulerEnabled"]:
+                return {"enabled": False, "executed": 0, "reason": "scheduler_disabled_or_emergency_stop"}
+            due = connection.execute(
+                "SELECT id FROM agent_schedules WHERE status='active' AND interval_seconds IS NOT NULL "
+                "AND next_run_at <= datetime('now') ORDER BY next_run_at LIMIT 3"
+            ).fetchall()
+            results = []
+            for row in due:
+                schedule_id = int(row["id"])
+                try:
+                    result = _run_action({"action": "schedule_run", "id": schedule_id})
+                    results.append({"scheduleId": schedule_id, "status": "completed", "result": result})
+                except Exception as error:
+                    results.append({"scheduleId": schedule_id, "status": "failed", "error": str(error)[:300]})
+            return {"enabled": True, "executed": len(results), "results": results}
+
         if action == "schedule_delete":
             schedule_id = request.get("id")
             if not isinstance(schedule_id, int) or isinstance(schedule_id, bool):
@@ -759,6 +777,84 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 preset=str(request.get("preset", "chat")),
                 config=request.get("config"),
             )
+
+        if action == "multiagent_status":
+            agent_id = request.get("id")
+            status = request.get("status")
+            if isinstance(agent_id, bool) or not isinstance(agent_id, int) or agent_id < 1:
+                raise ValueError("Identificador do agente inválido.")
+            if status not in {"active", "paused"}:
+                raise ValueError("Status do agente inválido.")
+            cursor = connection.execute(
+                "UPDATE agent_agents SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (status, agent_id),
+            )
+            connection.commit()
+            if not cursor.rowcount:
+                raise ValueError("Agente não encontrado.")
+            return dict(connection.execute("SELECT * FROM agent_agents WHERE id=?", (agent_id,)).fetchone())
+
+        if action == "multiagent_orchestrate":
+            question = request.get("question")
+            if not isinstance(question, str) or not question.strip() or len(question) > 4000:
+                raise ValueError("A pergunta para os agentes é inválida.")
+            if get_system_policies(connection)["emergencyStop"]:
+                raise ValueError("A parada de emergência está ativa.")
+            agents = connection.execute(
+                "SELECT * FROM agent_agents WHERE status='active' ORDER BY id LIMIT 3"
+            ).fetchall()
+            if not agents:
+                raise ValueError("Não há agentes ativos. Ative ao menos um agente da equipe.")
+            provider = OllamaAgentProvider(model=AGENT_MODEL)
+            policy = ToolPolicy(
+                allowed_tools=("calculadora", "data_hora"),
+                allowed_permissions=("read",), max_steps=min(8, AGENT_MAX_STEPS),
+                timeout_seconds=min(180, AGENT_MAX_DURATION_SECONDS),
+                require_confirmation=False, allow_network=False,
+                allow_filesystem=False, max_tool_calls=12,
+            )
+            runner = AgentRunner(TOOL_REGISTRY)
+            perspectives = []
+            for agent in agents:
+                role_prompt = (
+                    f"Você integra uma equipe de análise. Seu papel é: {agent['role']}. "
+                    "Analise a questão apenas sob essa perspectiva. Diferencie fatos, "
+                    "inferências e dúvidas. Não alegue ter consultado fontes externas. "
+                    f"Questão: {question.strip()}"
+                )
+                result = runner.run_persisted(
+                    role_prompt, provider, policy, connection,
+                    preset=str(agent["preset"]), model=provider.model,
+                )
+                perspectives.append({
+                    "agentId": int(agent["id"]), "name": str(agent["name"]),
+                    "role": str(agent["role"]), "status": result.status,
+                    "sessionId": result.session_id, "answer": result.answer,
+                    "steps": len(result.steps), "error": result.error,
+                })
+                record_agent_message(
+                    connection, parent_session_id=None, target_session_id=result.session_id,
+                    sender_agent_id=None, receiver_agent_id=int(agent["id"]),
+                    message_type="analysis", content=result.answer[:4000], depth=1,
+                )
+            successful = [item for item in perspectives if item["status"] == "completed" and item["answer"]]
+            combined = "\\n\\n".join(
+                f"### {item['name']} — {item['role']}\\n{item['answer']}" for item in successful
+            )
+            word_count = sum(len(str(item["answer"]).split()) for item in successful)
+            citation_count = sum(len(__import__("re").findall(r"https?://\\S+", str(item["answer"]))) for item in successful)
+            evaluation = {
+                "agentsRequested": len(agents), "agentsCompleted": len(successful),
+                "wordCount": word_count, "urlReferences": citation_count,
+                "coverageScore": min(100, round(word_count / max(1, len(successful)) * 1.5)),
+                "limitations": ["Perspectivas executadas sequencialmente no mesmo modelo local.",
+                                "Pontuação é heurística; não representa verificação factual independente."]
+            }
+            record_agent_audit(connection, session_id=None, event_type="multiagent_orchestration",
+                status="completed" if successful else "failed",
+                details={"agents": len(agents), "completed": len(successful), "evaluation": evaluation})
+            return {"question": question.strip(), "perspectives": perspectives,
+                    "combinedAnalysis": combined, "evaluation": evaluation}
 
         if action == "multiagent_delegate":
             return record_agent_message(
