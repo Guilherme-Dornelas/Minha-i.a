@@ -72,8 +72,8 @@ def _plan_queries(question: str, *, timeout: float) -> list[str]:
         plan = _model_json(
             "Crie um plano de pesquisa para a pergunta abaixo. Gere de 3 a 5 consultas "
             "independentes, específicas e não redundantes. Priorize fontes primárias, "
-            "dados verificáveis e perspectivas divergentes. Retorne {\\"queries\\":[...],"
-            "\\"research_questions\\":[...]}.\nPergunta: " + question,
+            "dados verificáveis e perspectivas divergentes. Retorne {\"queries\":[...],"
+            "\"research_questions\":[...]}.\nPergunta: " + question,
             timeout=timeout,
         )
         queries = plan.get("queries")
@@ -102,7 +102,7 @@ def _next_hop(question: str, evidence: list[dict[str, str]], already_used: set[s
             "Analise as evidências coletadas e identifique lacunas concretas que impedem "
             "responder bem à pergunta. Proponha no máximo 3 novas consultas para preencher "
             "essas lacunas. Não repita consultas já feitas. Se a evidência for suficiente, "
-            "retorne lista vazia. Retorne {\\"queries\\":[...]}.\nPergunta: "
+            "retorne lista vazia. Retorne {\"queries\":[...]}.\nPergunta: "
             + question + "\nConsultas já feitas: " + json.dumps(sorted(already_used), ensure_ascii=False)
             + "\nEvidências: " + json.dumps(compact, ensure_ascii=False),
             timeout=timeout,
