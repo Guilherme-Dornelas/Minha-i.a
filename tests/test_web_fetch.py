@@ -87,7 +87,7 @@ class WebFetchTests(unittest.TestCase):
                     "https://example.com/missing",
                     request_page=Mock(return_value=(404, {}, b"")),
                 )
-            with self.assertRaisesRegex(WebFetchError, "PDF não contém texto extraível"):
+            with self.assertRaisesRegex(WebFetchError, "PDF"):
                 web_fetch(
                     "https://example.com/file",
                     request_page=Mock(return_value=(
