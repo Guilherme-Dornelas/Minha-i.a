@@ -54,7 +54,8 @@ Abra `http://127.0.0.1:8000`. Também é possível iniciar os servidores de dese
 - Resumo de CSV/XLSX (até 20 MB, 100 mil linhas por aba), com dados ausentes, duplicidades e estatísticas numéricas.
 - Criação de XLSX com várias abas e gráficos automáticos quando há categorias e valores numéricos; validação, fórmulas limitadas e sem sobrescrever arquivos existentes.
 - Análise estática local de projetos: inventaria manifestos e extensões e verifica sintaxe Python sem executar código ou enviá-lo ao modelo.
-- Tema escuro/claro, layout responsivo e indicador de conexão/modelos. O módulo de voz é carregado somente quando aberto.
+- Tema escuro/claro, layout responsivo e indicador de conexão/modelos. Os módulos de voz e HUD são carregados sob demanda.
+- HUD Jarvis com ativação pelo chat (Neno, abrir HUD), tecla Ctrl + Shift + H, estados visuais e atalho para conversa por voz.
 - Módulo independente de conversa por voz, com captura e transcrição Vosk locais, síntese neural Piper Cadu quando configurada, fallback pyttsx3 e visualizador ligado ao áudio real no navegador.
 - Banco SQLite compartilhado com o aplicativo Python.
 
@@ -116,7 +117,7 @@ O SQLite existente (`memory.db`) e a pasta `biblioteca` são preservados localme
 
 ## Arquitetura e referências
 
-A aplicação mantém React/TypeScript, API Express, workers Python curtos, SQLite, Ollama e SearXNG. Veja [a arquitetura e seus limites operacionais](docs/ARQUITETURA_NENO.md), [as referências open source usadas](docs/REFERENCIAS_OPEN_SOURCE_IA.md) e o [inventário técnico](docs/INVENTARIO_TECNICO.md). A pesquisa comparativa incluiu OpenJarvis, Open WebUI, Perplexica, LibreChat e AnythingLLM; as referências descrevem quais padrões foram aproveitados.
+A aplicação mantém React/TypeScript, API Express, workers Python curtos, SQLite, Ollama e SearXNG. Veja [a arquitetura e seus limites operacionais](docs/ARQUITETURA_NENO.md), [as referências open source usadas](docs/REFERENCIAS_OPEN_SOURCE_IA.md), o [inventário técnico](docs/INVENTARIO_TECNICO.md) e o [plano de evolução inspirado em OpenJarvis e OpenUltron](docs/ROADMAP_OPENJARVIS_OPENULTRON.md). A pesquisa comparativa incluiu OpenJarvis, Open WebUI, Perplexica, LibreChat e AnythingLLM; as referências descrevem quais padrões foram aproveitados.
 
 ## Testes
 
