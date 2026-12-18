@@ -536,6 +536,32 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             return {"deleted": cleanup_memory_items(connection)}
 
         if action == "skills_list":
+            existing = connection.execute(
+                "SELECT id FROM installed_skills WHERE name = ?",
+                ("estudo-teologico",),
+            ).fetchone()
+            if not existing:
+                manifest = {
+                    "name": "estudo-teologico", "version": "1.0.0",
+                    "description": "Assistente de exegese bíblica confessional, com atenção ao contexto histórico-literário, línguas originais e distinção entre texto e interpretação.",
+                    "permissions": ["read"], "tools": ["web_search", "web_fetch"],
+                    "entrypoint": "builtin:theology",
+                    "instructions": (
+                        "Ao estudar uma passagem: delimite perícope e contexto histórico-literário; "
+                        "observe estrutura, gênero, fluxo argumentativo e palavras-chave; quando "
+                        "houver dados confiáveis, explique hebraico/aramaico/grego sem inventar "
+                        "etimologias; compare traduções; distinga observação, interpretação e "
+                        "aplicação; apresente leituras históricas relevantes e objeções; cite "
+                        "referências verificáveis. Não invente fontes, variantes textuais ou "
+                        "consensos. Seja claro sobre incertezas e não substitua o texto bíblico "
+                        "por tradição teológica."
+                    ),
+                }
+                upsert_installed_skill(
+                    connection, name="estudo-teologico", version="1.0.0",
+                    description=manifest["description"], origin="builtin",
+                    manifest=manifest,
+                )
             return list_installed_skills(connection)
 
         if action == "skill_install":
@@ -1179,6 +1205,40 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
             return {
                 "precedence": list(configured_provider_precedence()),
                 "providers": provider_rows,
+            }
+
+        if action == "browser_cache_stats":
+            from .browser_engine import cache_stats
+            return cache_stats()
+
+        if action == "browser_cache_clear":
+            from .browser_engine import clear_cache
+            return clear_cache()
+
+        if action == "theology_study":
+            passage = request.get("passage")
+            question = request.get("question", "")
+            if not isinstance(passage, str) or not passage.strip() or len(passage) > 500:
+                raise ValueError("Informe a referência bíblica para o estudo.")
+            if not isinstance(question, str) or len(question) > 2000:
+                raise ValueError("Pergunta de estudo inválida.")
+            skill = connection.execute(
+                "SELECT manifest_json, status FROM installed_skills WHERE name='estudo-teologico'"
+            ).fetchone()
+            if not skill or skill["status"] != "enabled":
+                raise ValueError("Ative a skill Estudo Teológico antes de utilizá-la.")
+            manifest = json.loads(skill["manifest_json"])
+            instructions = str(manifest.get("instructions", ""))[:5000]
+            return {
+                "skill": "estudo-teologico", "passage": passage.strip(),
+                "question": question.strip(),
+                "instructions": instructions,
+                "studyTemplate": [
+                    "Delimitação e contexto", "Estrutura e gênero literário",
+                    "Observações do texto", "Palavras-chave e línguas originais",
+                    "Interpretação e teologia bíblica", "Leituras históricas e objeções",
+                    "Aplicações e perguntas para aprofundamento", "Bibliografia e fontes verificáveis",
+                ],
             }
 
         if action == "deep_research_events":
