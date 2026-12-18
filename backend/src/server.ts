@@ -149,7 +149,7 @@ function streamResearchWorker(
   });
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     buffer += chunk;
-    const lines = buffer.split("\\n");
+    const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
     for (const line of lines) {
       if (!line.trim()) continue;
@@ -181,7 +181,7 @@ function streamResearchWorker(
       } else rejectResult(new Error(stderr.trim() || `O worker encerrou com código ${code}.`));
     }
   });
-  child.stdin.end(`${JSON.stringify(payload)}\\n`);
+  child.stdin.end(`${JSON.stringify(payload)}\n`);
   return { process: child, result };
 }
 
@@ -1179,12 +1179,12 @@ app.post("/api/research/deep", asyncRoute(async (request, response) => {
   response.setHeader("cache-control", "no-cache, no-transform");
   response.setHeader("connection", "keep-alive");
   response.flushHeaders();
-  response.write(`event: started\\ndata: ${JSON.stringify({ jobId })}\\n\\n`);
+  response.write(`event: started\ndata: ${JSON.stringify({ jobId })}\n\n`);
   const { process: child, result } = streamResearchWorker({
     action: "deep_research_stream", jobId, question,
     conversationId: request.body?.conversationId, limits: limits ?? {},
   }, (event) => {
-    if (!response.writableEnded) response.write(`event: timeline\\ndata: ${JSON.stringify(event)}\\n\\n`);
+    if (!response.writableEnded) response.write(`event: timeline\ndata: ${JSON.stringify(event)}\n\n`);
   });
   activeResearchJobs.set(jobId, child);
   response.on("close", () => {
@@ -1192,9 +1192,9 @@ app.post("/api/research/deep", asyncRoute(async (request, response) => {
   });
   try {
     const report = await result;
-    if (!response.writableEnded) response.write(`event: done\\ndata: ${JSON.stringify({ jobId, ...((report && typeof report === "object") ? report as object : { report }) })}\\n\\n`);
+    if (!response.writableEnded) response.write(`event: done\ndata: ${JSON.stringify({ jobId, ...((report && typeof report === "object") ? report as object : { report }) })}\n\n`);
   } catch (error) {
-    if (!response.writableEnded) response.write(`event: error\\ndata: ${JSON.stringify({ jobId, error: error instanceof Error ? error.message : "Falha na pesquisa." })}\\n\\n`);
+    if (!response.writableEnded) response.write(`event: error\ndata: ${JSON.stringify({ jobId, error: error instanceof Error ? error.message : "Falha na pesquisa." })}\n\n`);
   } finally {
     activeResearchJobs.delete(jobId);
     if (!response.writableEnded) response.end();
