@@ -22,7 +22,7 @@ class BrowserEngineTests(unittest.TestCase):
         self.dns_patch.start()
         self.addCleanup(self.dns_patch.stop)
 
-    def test_extracts_pdf_text(self):
+    def test_rejects_pdf_without_extractable_text(self):
         output = io.BytesIO()
         writer = PdfWriter()
         page = writer.add_blank_page(width=300, height=300)
@@ -46,6 +46,19 @@ class BrowserEngineTests(unittest.TestCase):
                 ),
                 use_cache=False,
             )
+
+
+    def test_caches_successful_page_fetches(self):
+        body = b"<html><head><title>Cache test</title></head><body>Texto local</body></html>"
+        request = unittest.mock.Mock(return_value=(
+            200, {"content-type": "text/html; charset=utf-8"}, body
+        ))
+        with patch.object(tools, "_request_public_page", request):
+            first = browser_engine.fetch_page("https://example.com/cache")
+            second = browser_engine.fetch_page("https://example.com/cache")
+        self.assertEqual(first, second)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(browser_engine.cache_stats()["entries"], 1)
 
     def test_cache_stats_and_clear(self):
         self.assertEqual(browser_engine.cache_stats()["entries"], 0)
