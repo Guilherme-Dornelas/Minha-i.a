@@ -55,7 +55,7 @@ def cache_stats() -> dict[str, int]:
 
 
 def clear_cache() -> dict[str, int]:
-    with _cache_connection() as connection:
+    with _cache_db() as connection:
         cursor = connection.execute("DELETE FROM browser_cache")
         return {"cleared": cursor.rowcount}
 
@@ -78,7 +78,7 @@ def fetch_page(
     key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     cache_enabled = use_cache and request_page is None
     if cache_enabled:
-        with _cache_connection() as connection:
+        with _cache_db() as connection:
             row = connection.execute(
                 "SELECT payload_json FROM browser_cache WHERE cache_key=? AND expires_at>?",
                 (key, time.time()),
@@ -150,7 +150,7 @@ def fetch_page(
             raise WebFetchError("Formato não suportado. O navegador aceita HTML, texto e PDF.")
         result = {"title": title[:300], "url": current, "publishedAt": published, "content": content}
         if cache_enabled:
-            with _cache_connection() as connection:
+            with _cache_db() as connection:
                 connection.execute(
                     "INSERT OR REPLACE INTO browser_cache VALUES (?, ?, ?, ?, ?)",
                     (key, current, json.dumps(result, ensure_ascii=False), time.time(),
@@ -183,7 +183,7 @@ def fetch_page(
                 result = {"title": str(data.get("metadata", {}).get("title") or host)[:300],
                           "url": canonical, "publishedAt": "", "content": markdown[:WEB_FETCH_MAX_CHARS]}
                 if cache_enabled:
-                    with _cache_connection() as connection:
+                    with _cache_db() as connection:
                         connection.execute("INSERT OR REPLACE INTO browser_cache VALUES (?, ?, ?, ?, ?)",
                             (key, canonical, json.dumps(result, ensure_ascii=False), time.time(),
                              time.time() + CACHE_TTL_SECONDS))
