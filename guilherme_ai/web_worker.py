@@ -1382,8 +1382,11 @@ def main() -> None:
             request["action"] = "deep_research"
             def emit_event(event: dict[str, Any]) -> None:
                 print(json.dumps({"type": "event", "event": event}, ensure_ascii=True), flush=True)
-            result = _run_action(request, on_event=emit_event)
-            print(json.dumps({"type": "result", "result": result}, ensure_ascii=True), flush=True)
+            try:
+                result = _run_action(request, on_event=emit_event)
+                print(json.dumps({"type": "result", "result": result}, ensure_ascii=True), flush=True)
+            except Exception as error:
+                print(json.dumps({"type": "error", "error": str(error)}, ensure_ascii=True), flush=True)
             return
         result = _run_action(request)
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=True))
