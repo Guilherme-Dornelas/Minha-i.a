@@ -116,6 +116,19 @@ Comandos do terminal: `/ajuda`, `/indexar`, `/reindexar`, `/documentos`, `/remov
 
 O SQLite existente (`memory.db`) e a pasta `biblioteca` são preservados localmente. O banco não é versionado; a nova interface cria tabelas próprias sem apagar as tabelas antigas. Um backup pré-modernização foi criado em `backups/pre-modernization-20261117-2251/`.
 
+## Agentes, pesquisa e automação
+
+A página **Habilidades & Ferramentas** concentra o controle das skills, equipe multiagente, tarefas, agendamentos, Browser Engine e ferramentas MCP.
+
+- O Browser Engine lê HTML, texto e PDFs com limites de tamanho/páginas, validação de URL, DNS público, bloqueio de IPs privados e cache SQLite local de seis horas. Firecrawl é apenas fallback opcional: configure `FIRECRAWL_API_KEY`; sem a chave, a leitura direta continua disponível.
+- A skill interna **estudo-teologico** é criada na primeira abertura da lista de skills e permanece desativada até ativação explícita. O estudo é executado pelo modelo Ollama local e não consulta fontes externas por conta própria.
+- A equipe multiagente executa até três perspectivas sequencialmente no mesmo modelo local. A avaliação exibida é heurística e não equivale a verificação factual independente.
+- Agendamentos por intervalo são automáticos somente quando `AGENT_AUTONOMY_ENABLED=true` no ambiente **e** as políticas “Autonomia do agente” e “Agendador” estiverem habilitadas na interface. Tarefas e agendas começam pausadas. O ciclo automático respeita a parada de emergência, limites de execução e ferramentas locais de leitura. Expressões cron continuam disponíveis para execução manual, mas o polling automático nesta versão é restrito a intervalos.
+- A execução de uma ferramenta MCP exige confirmação explícita por chamada e validação básica do esquema de entrada. Conecte somente servidores MCP confiáveis; ferramentas externas podem ter efeitos próprios.
+- A timeline da Deep Research é persistida no SQLite e transmitida por SSE. O cancelamento interrompe o processo worker ativo.
+
+A automação permanece desligada por padrão. Não habilite autonomia nem agendamentos até revisar as permissões e instruções das tarefas cadastradas.
+
 ## Arquitetura e referências
 
 A aplicação mantém React/TypeScript, API Express, workers Python curtos, SQLite, Ollama e SearXNG. Veja [a arquitetura e seus limites operacionais](docs/ARQUITETURA_NENO.md), [as referências open source usadas](docs/REFERENCIAS_OPEN_SOURCE_IA.md), o [inventário técnico](docs/INVENTARIO_TECNICO.md) e o [plano de evolução inspirado em OpenJarvis e OpenUltron](docs/ROADMAP_OPENJARVIS_OPENULTRON.md). A pesquisa comparativa incluiu OpenJarvis, Open WebUI, Perplexica, LibreChat e AnythingLLM; as referências descrevem quais padrões foram aproveitados.
