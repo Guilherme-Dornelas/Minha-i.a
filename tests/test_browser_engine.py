@@ -2,7 +2,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pypdf import PdfWriter
 
@@ -50,7 +50,7 @@ class BrowserEngineTests(unittest.TestCase):
 
     def test_caches_successful_page_fetches(self):
         body = b"<html><head><title>Cache test</title></head><body>Texto local</body></html>"
-        request = unittest.mock.Mock(return_value=(
+        request = Mock(return_value=(
             200, {"content-type": "text/html; charset=utf-8"}, body
         ))
         with patch.object(tools, "_request_public_page", request):
