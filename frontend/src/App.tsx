@@ -179,11 +179,11 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
     while (true) {
       const { value, done } = await reader.read();
       buffer += decoder.decode(value, { stream: !done });
-      const blocks = buffer.split("\\n\\n");
+      const blocks = buffer.split("\n\n");
       buffer = blocks.pop() ?? "";
       for (const block of blocks) {
-        const eventName = block.match(/^event:\\s*(.+)$/m)?.[1]?.trim() ?? "message";
-        const dataLine = block.split("\\n").find((line) => line.startsWith("data:"));
+        const eventName = block.match(/^event:\s*(.+)$/m)?.[1]?.trim() ?? "message";
+        const dataLine = block.split("\n").find((line) => line.startsWith("data:"));
         if (!dataLine) continue;
         const data = JSON.parse(dataLine.slice(5).trim()) as Record<string, unknown>;
         window.dispatchEvent(new CustomEvent("neno:research-timeline", { detail: { type: eventName, data } }));
