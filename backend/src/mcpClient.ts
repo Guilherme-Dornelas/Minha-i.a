@@ -58,7 +58,38 @@ export class McpClientManager {
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!/^[a-zA-Z0-9_.-]{1,120}$/.test(name)) {
+      throw new Error("Nome de ferramenta MCP inválido.");
+    }
     const client = await this.connect();
+    const listed = await client.listTools();
+    const definition = listed.tools.find((tool) => tool.name === name);
+    if (!definition) throw new Error("A ferramenta MCP solicitada não está disponível.");
+    const schema = definition.inputSchema as {
+      type?: string; required?: string[]; properties?: Record<string, { type?: string }>;
+      additionalProperties?: boolean;
+    };
+    if (schema?.type === "object") {
+      for (const key of schema.required ?? []) {
+        if (!(key in args)) throw new Error(`Argumento obrigatório ausente: ${key}`);
+      }
+      if (schema.additionalProperties === false && schema.properties) {
+        for (const key of Object.keys(args)) {
+          if (!(key in schema.properties)) throw new Error(`Argumento não permitido: ${key}`);
+        }
+      }
+      for (const [key, value] of Object.entries(args)) {
+        const expected = schema.properties?.[key]?.type;
+        if (!expected) continue;
+        const valid = expected === "string" ? typeof value === "string"
+          : expected === "number" || expected === "integer" ? typeof value === "number" && Number.isFinite(value)
+          : expected === "boolean" ? typeof value === "boolean"
+          : expected === "object" ? Boolean(value) && typeof value === "object" && !Array.isArray(value)
+          : expected === "array" ? Array.isArray(value)
+          : true;
+        if (!valid) throw new Error(`Tipo inválido para o argumento MCP: ${key}`);
+      }
+    }
     const result = await Promise.race([
       client.callTool({ name, arguments: args }, undefined, { timeout: 15_000 }),
       new Promise<never>((_, reject) => {
