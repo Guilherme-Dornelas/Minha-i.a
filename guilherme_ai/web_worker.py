@@ -342,9 +342,9 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
         category = request.get("category", "user")
         if not isinstance(content, str) or not isinstance(category, str):
             raise ValueError("Memória inválida.")
-        return remember_confirmed(connection, content, category)
+        memory_connection = connect_database()\n        try:\n            return remember_confirmed(memory_connection, content, category)\n        finally:\n            memory_connection.close()
     if action == "memory_retrieve_ranked":
-        return retrieve_ranked(connection, str(request.get("query", "")), int(request.get("limit", 8)))
+        memory_connection = connect_database()\n        try:\n            return retrieve_ranked(memory_connection, str(request.get("query", "")), int(request.get("limit", 8)))\n        finally:\n            memory_connection.close()
     if action == "voice_listen":
         duration = request.get("durationSeconds", 7)
         if isinstance(duration, bool) or not isinstance(duration, int):
