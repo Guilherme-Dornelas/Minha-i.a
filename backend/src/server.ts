@@ -1696,10 +1696,14 @@ app.get("/api/mcp/tools", asyncRoute(async (_request, response) => {
 }));
 
 app.post("/api/mcp/tools/execute", asyncRoute(async (request, response) => {
-  const name = typeof request.body.name === "string" ? request.body.name : "";
-  const args = requestRecord(request.body).args;
+  const body = requestRecord(request.body);
+  const name = typeof body.name === "string" ? body.name : "";
+  const args = body.args;
   if (!name || !args || typeof args !== "object" || Array.isArray(args)) {
     throw new HttpError("Informe o nome e os argumentos da ferramenta MCP.", 400);
+  }
+  if (body.confirm !== true) {
+    throw new HttpError("A execução MCP exige confirmação explícita para esta chamada.", 403);
   }
   response.json({
     name,
