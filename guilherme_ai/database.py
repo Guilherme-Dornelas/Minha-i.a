@@ -1203,8 +1203,13 @@ def mark_agent_schedule_run(
         """
         UPDATE agent_schedules
         SET last_run_at = CURRENT_TIMESTAMP,
+            next_run_at = CASE
+                WHEN interval_seconds IS NOT NULL
+                THEN datetime('now', '+' || interval_seconds || ' seconds')
+                ELSE next_run_at
+            END,
             attempts = attempts + 1,
-            backoff_seconds = CASE WHEN ? = 'failed' THEN backoff_seconds + 30 ELSE 0 END,
+            backoff_seconds = CASE WHEN ? = 'failed' THEN MIN(backoff_seconds + 30, 3600) ELSE 0 END,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
         """,
