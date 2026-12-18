@@ -34,6 +34,9 @@ export default function AgentControlCenter() {
   const [agentName, setAgentName] = useState("");
   const [agentRole, setAgentRole] = useState("");
   const [question, setQuestion] = useState("");
+  const [theologyPassage, setTheologyPassage] = useState("");
+  const [theologyQuestion, setTheologyQuestion] = useState("");
+  const [theologyAnswer, setTheologyAnswer] = useState("");
   const [analysis, setAnalysis] = useState("");
   const [browserUrl, setBrowserUrl] = useState("");
   const [browserText, setBrowserText] = useState("");
@@ -95,6 +98,22 @@ export default function AgentControlCenter() {
         )}>{skill.status === "enabled" ? "Desativar" : "Ativar"}</button>
       </div>)}
       <small className="muted-note">A skill teológica é local e não executa código externo. A ativação permite usar o módulo de estudo bíblico.</small>
+    </div>
+
+    <div className="settings-card neno-control-card">
+      <h3><BookOpen size={16} /> Estudo Teológico</h3>
+      <p className="muted-note">Estudo exegético assistido localmente. Ative a skill acima antes de iniciar.</p>
+      <form className="neno-control-form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError(""); setTheologyAnswer(""); try {
+        const result = await request<{ answer: string; status: string; error?: string }>("/api/theology/study", {
+          method: "POST", body: json({ passage: theologyPassage, question: theologyQuestion }),
+        });
+        setTheologyAnswer(result.answer || result.error || result.status);
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "Falha no estudo teológico."); } finally { setBusy(false); } }}>
+        <input value={theologyPassage} onChange={(e) => setTheologyPassage(e.target.value)} placeholder="Passagem (ex.: Isaías 6:1–5)" required maxLength={500} />
+        <textarea value={theologyQuestion} onChange={(e) => setTheologyQuestion(e.target.value)} placeholder="O que deseja investigar? (opcional)" maxLength={2000} />
+        <button className="primary-button" disabled={busy || !skills.some((skill) => skill.name === "estudo-teologico" && skill.status === "enabled")}><BookOpen size={14} /> Estudar passagem</button>
+      </form>
+      {theologyAnswer && <pre className="neno-control-output">{theologyAnswer}</pre>}
     </div>
 
     <div className="settings-card neno-control-card">
