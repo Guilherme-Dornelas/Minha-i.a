@@ -1,5 +1,6 @@
 import "dotenv/config";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -56,6 +57,7 @@ const PORT = Number(process.env.GUILHERME_AI_PORT ?? 8000);
 const MODEL_KEEP_ALIVE = process.env.GUILHERME_AI_MODEL_KEEP_ALIVE ?? "2m";
 const MAX_MODEL_CONTEXT_TOKENS = Number(process.env.GUILHERME_AI_MAX_CONTEXT_TOKENS ?? 4096);
 const pendingAgentConfirmations = new Map<number, PendingAgentConfirmation>();
+const activeResearchJobs = new Map<string, ChildProcessWithoutNullStreams>();
 const pythonInVenv = path.join(
   ROOT,
   ".venv",
@@ -126,6 +128,61 @@ function worker<T>(payload: Record<string, unknown>): Promise<T> {
     });
     child.stdin.end(`${JSON.stringify(payload)}\n`);
   });
+}
+
+function streamResearchWorker(
+  payload: Record<string, unknown>,
+  onEvent: (event: Record<string, unknown>) => void,
+): { process: ChildProcessWithoutNullStreams; result: Promise<unknown> } {
+  const workerEnvironment = { ...process.env };
+  delete workerEnvironment.GEMINI_API_KEY;
+  const child = spawn(pythonExecutable, ["-m", "guilherme_ai.web_worker"], {
+    cwd: ROOT, env: workerEnvironment, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let buffer = "";
+  let stderr = "";
+  let settled = false;
+  let resolveResult!: (value: unknown) => void;
+  let rejectResult!: (error: Error) => void;
+  const result = new Promise<unknown>((resolve, reject) => {
+    resolveResult = resolve; rejectResult = reject;
+  });
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split("\\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const message = JSON.parse(line) as Record<string, unknown>;
+        if (message.type === "event" && message.event && typeof message.event === "object") {
+          onEvent(message.event as Record<string, unknown>);
+        } else if (message.type === "result") {
+          settled = true; resolveResult(message.result);
+        } else if (message.type === "error") {
+          settled = true; rejectResult(new Error(String(message.error ?? "Falha na pesquisa.")));
+        }
+      } catch (error) {
+        settled = true; rejectResult(error instanceof Error ? error : new Error("Resposta inválida do worker."));
+      }
+    }
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+  child.once("error", (error) => { if (!settled) { settled = true; rejectResult(error); } });
+  child.once("close", (code) => {
+    if (!settled) {
+      settled = true;
+      if (code === 0 && buffer.trim()) {
+        try {
+          const message = JSON.parse(buffer) as Record<string, unknown>;
+          if (message.type === "result") resolveResult(message.result);
+          else rejectResult(new Error("O worker encerrou sem resultado."));
+        } catch { rejectResult(new Error(stderr.trim() || "Resposta inválida do worker.")); }
+      } else rejectResult(new Error(stderr.trim() || `O worker encerrou com código ${code}.`));
+    }
+  });
+  child.stdin.end(`${JSON.stringify(payload)}\\n`);
+  return { process: child, result };
 }
 
 const gmailTokenStore: GmailTokenStore = {
@@ -1116,12 +1173,49 @@ app.post("/api/research/deep", asyncRoute(async (request, response) => {
   if (limits !== undefined && (!limits || typeof limits !== "object" || Array.isArray(limits))) {
     throw new HttpError("Limites de Deep Research inválidos.", 400);
   }
-  response.json(await worker({
-    action: "deep_research",
-    question,
-    conversationId: request.body?.conversationId,
-    limits: limits ?? {},
-  }));
+  const jobId = randomUUID();
+  response.status(200);
+  response.setHeader("content-type", "text/event-stream; charset=utf-8");
+  response.setHeader("cache-control", "no-cache, no-transform");
+  response.setHeader("connection", "keep-alive");
+  response.flushHeaders();
+  response.write(`event: started\\ndata: ${JSON.stringify({ jobId })}\\n\\n`);
+  const { process: child, result } = streamResearchWorker({
+    action: "deep_research_stream", jobId, question,
+    conversationId: request.body?.conversationId, limits: limits ?? {},
+  }, (event) => {
+    if (!response.writableEnded) response.write(`event: timeline\\ndata: ${JSON.stringify(event)}\\n\\n`);
+  });
+  activeResearchJobs.set(jobId, child);
+  request.on("close", () => {
+    if (!response.writableEnded && child.exitCode === null) child.kill();
+  });
+  try {
+    const report = await result;
+    if (!response.writableEnded) response.write(`event: done\\ndata: ${JSON.stringify({ jobId, ...((report && typeof report === "object") ? report as object : { report }) })}\\n\\n`);
+  } catch (error) {
+    if (!response.writableEnded) response.write(`event: error\\ndata: ${JSON.stringify({ jobId, error: error instanceof Error ? error.message : "Falha na pesquisa." })}\\n\\n`);
+  } finally {
+    activeResearchJobs.delete(jobId);
+    if (!response.writableEnded) response.end();
+  }
+}));
+
+app.get("/api/research/deep/:jobId/events", asyncRoute(async (request, response) => {
+  const jobId = routeString(request.params.jobId, "Pesquisa");
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw new HttpError("Identificador da pesquisa inválido.", 400);
+  response.json(await worker({ action: "deep_research_events", jobId }));
+}));
+
+app.delete("/api/research/deep/:jobId", asyncRoute(async (request, response) => {
+  const jobId = routeString(request.params.jobId, "Pesquisa");
+  const child = activeResearchJobs.get(jobId);
+  if (child && child.exitCode === null) child.kill();
+  await worker({
+    action: "deep_research_event", jobId,
+    event: { type: "cancelled", status: "cancelled", message: "Pesquisa cancelada pelo usuário." },
+  });
+  response.json({ jobId, cancelled: Boolean(child) });
 }));
 
 app.delete("/api/conversations/:id", asyncRoute(async (request, response) => {
