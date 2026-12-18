@@ -1303,6 +1303,12 @@ def _run_action(request: dict[str, Any], on_event: Any = None) -> Any:
                 "providers": provider_rows,
             }
 
+        if action == "browser_fetch":
+            url = request.get("url")
+            if not isinstance(url, str):
+                raise ValueError("Informe a URL para leitura.")
+            return web_fetch(url)
+
         if action == "browser_cache_stats":
             from .browser_engine import cache_stats
             return cache_stats()
